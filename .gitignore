@@ -1,2 +1,3 @@
 .deepeval/
 .tallylock/
+__pycache__/
