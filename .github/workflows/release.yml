@@ -34,7 +34,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous release
         id: gate
-        uses: TriplePassLabs/tallylock-action@c24b88c8d83fa87171f44f461df4cedbaa9a8c12 # v1.0.0
+        uses: TriplePassLabs/tallylock-action@6232b032e9db992141f7f6ef3a231f445df15c3f # v1.0.0
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -43,8 +43,8 @@ jobs:
           import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
           repeat: '3'
           on-earlier-blocked: ${{ vars.TALLYLOCK_ON_EARLIER_BLOCKED || 'warn' }}
-          name: release-s2
-          ledger-branch: tallylock-ledger-s2
+          name: release-s3
+          ledger-branch: tallylock-ledger-s3
 
   store:
     needs: check
@@ -62,10 +62,10 @@ jobs:
 
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@c24b88c8d83fa87171f44f461df4cedbaa9a8c12 # v1.0.0
+        uses: TriplePassLabs/tallylock-action/store@6232b032e9db992141f7f6ef3a231f445df15c3f # v1.0.0
         with:
-          name: release-s2
-          ledger-branch: tallylock-ledger-s2
+          name: release-s3
+          ledger-branch: tallylock-ledger-s3
 
   release:
     needs: [check, store]
@@ -81,9 +81,9 @@ jobs:
           if [ -n "${OPENAI_API_KEY:-}" ]; then echo "This job's environment: OPENAI_API_KEY set"; else echo "This job's environment: OPENAI_API_KEY unset"; fi
 
       - name: Create the release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@c24b88c8d83fa87171f44f461df4cedbaa9a8c12 # v1.0.0
+        uses: TriplePassLabs/tallylock-action/attach@6232b032e9db992141f7f6ef3a231f445df15c3f # v1.0.0
         with:
-          name: release-s2
+          name: release-s3
           store-tip: ${{ needs.store.outputs.tip }}
 
   publish:
