@@ -28,7 +28,7 @@ jobs:
           python-version: '3.12'
 
       - name: Run the locked tests and compare with the previous release
-        uses: TriplePassLabs/tallylock-action@ACTION_SHA # v1.0.0
+        uses: TriplePassLabs/tallylock-action@2b6277cda5b1eecf6cd79325953206beb4ac4468 # v1.0.0
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
