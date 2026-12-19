@@ -34,7 +34,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous release
         id: gate
-        uses: TriplePassLabs/tallylock-action@2b6277cda5b1eecf6cd79325953206beb4ac4468 # v1.0.0
+        uses: TriplePassLabs/tallylock-action@ACTION_SHA # v1.0.0
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -43,6 +43,8 @@ jobs:
           import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
           repeat: '3'
           on-earlier-blocked: ${{ vars.TALLYLOCK_ON_EARLIER_BLOCKED || 'warn' }}
+          name: ${{ vars.TALLYLOCK_GATE_NAME || 'release' }}
+          ledger-branch: ${{ vars.TALLYLOCK_LEDGER_BRANCH || 'tallylock-ledger' }}
 
   store:
     needs: check
@@ -55,11 +57,15 @@ jobs:
       tip: ${{ steps.store.outputs.tip }}
     steps:
       - name: Show whether this job can see OPENAI_API_KEY (T-8)
-        run: if [ -n "${OPENAI_API_KEY:-}" ]; then echo "OPENAI_API_KEY set"; else echo "OPENAI_API_KEY unset"; fi
+        run: |
+          if [ -n "${OPENAI_API_KEY:-}" ]; then echo "This job's environment: OPENAI_API_KEY set"; else echo "This job's environment: OPENAI_API_KEY unset"; fi
 
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@2b6277cda5b1eecf6cd79325953206beb4ac4468 # v1.0.0
+        uses: TriplePassLabs/tallylock-action/store@ACTION_SHA # v1.0.0
+        with:
+          name: ${{ vars.TALLYLOCK_GATE_NAME || 'release' }}
+          ledger-branch: ${{ vars.TALLYLOCK_LEDGER_BRANCH || 'tallylock-ledger' }}
 
   release:
     needs: [check, store]
@@ -71,11 +77,13 @@ jobs:
       contents: write
     steps:
       - name: Show whether this job can see OPENAI_API_KEY (T-8)
-        run: if [ -n "${OPENAI_API_KEY:-}" ]; then echo "OPENAI_API_KEY set"; else echo "OPENAI_API_KEY unset"; fi
+        run: |
+          if [ -n "${OPENAI_API_KEY:-}" ]; then echo "This job's environment: OPENAI_API_KEY set"; else echo "This job's environment: OPENAI_API_KEY unset"; fi
 
       - name: Create the release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@2b6277cda5b1eecf6cd79325953206beb4ac4468 # v1.0.0
+        uses: TriplePassLabs/tallylock-action/attach@ACTION_SHA # v1.0.0
         with:
+          name: ${{ vars.TALLYLOCK_GATE_NAME || 'release' }}
           store-tip: ${{ needs.store.outputs.tip }}
 
   publish:
