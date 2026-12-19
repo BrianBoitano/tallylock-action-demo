@@ -1,0 +1,8 @@
+[
+  {"name": "add-small", "a": 2, "op": "+", "b": 2, "expected": 4, "cost": "0.0010"},
+  {"name": "add-large", "a": 1200, "op": "+", "b": 34, "expected": 1234, "cost": "0.0012"},
+  {"name": "sub-small", "a": 10, "op": "-", "b": 7, "expected": 3, "cost": "0.0011"},
+  {"name": "sub-negative", "a": 3, "op": "-", "b": 9, "expected": -6, "cost": "0.0011"},
+  {"name": "mul-small", "a": 7, "op": "*", "b": 6, "expected": 42, "cost": "0.0013"},
+  {"name": "mul-zero", "a": 9, "op": "*", "b": 0, "expected": 0, "cost": "0.0010"}
+]
