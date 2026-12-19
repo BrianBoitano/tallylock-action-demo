@@ -44,11 +44,12 @@ ruleset "tallylock release tags" '{
   "rules": [{"type": "update"}, {"type": "deletion"}, {"type": "non_fast_forward"}]
 }'
 
-# 3b. The ledger store branch: block force pushes, restrict deletions. S-2 catches rewrites by new commits.
-say "3b. Branch ruleset on tallylock-ledger"
+# 3b. The ledger store branches (tallylock-ledger, and tallylock-ledger-sN for a scenario series): block force
+#     pushes, restrict deletions. S-2 catches rewrites by new commits.
+say "3b. Branch ruleset on tallylock-ledger and tallylock-ledger-s*"
 ruleset "tallylock ledger store" '{
   "name": "tallylock ledger store", "target": "branch", "enforcement": "active",
-  "conditions": {"ref_name": {"include": ["refs/heads/tallylock-ledger"], "exclude": []}},
+  "conditions": {"ref_name": {"include": ["refs/heads/tallylock-ledger", "refs/heads/tallylock-ledger-s*"], "exclude": []}},
   "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}]
 }'
 

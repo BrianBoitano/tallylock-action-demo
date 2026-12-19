@@ -7,6 +7,10 @@
 #   ACTION_SHA  the 40-hex commit of TriplePassLabs/tallylock-action under test.
 # Optional: REPO (default TriplePassLabs/tallylock-action-demo), WORK (local folder, default under TMPDIR),
 #           FORCE=1 to run a case again that already passed.
+#           SERIES=N to run the whole suite again on new tags: v0.1.0 becomes vN.1.0, beta/v0.4.0-rc1 becomes
+#           beta/vN.4.0-rc1, the gates are named release-sN and beta-sN, the store branch is tallylock-ledger-sN,
+#           and WORK and the state are the series' own. The script sets the repository variables the workflows
+#           read (TALLYLOCK_GATE_NAME, TALLYLOCK_BETA_NAME, TALLYLOCK_LEDGER_BRANCH) before the first case.
 #
 # Run scenario/setup.sh once first. Then run every case in order, or one case:
 #   bash scenario/run.sh all
@@ -17,9 +21,16 @@
 # pushing again, and later cases find the runs of earlier ones.
 set -euo pipefail
 REPO=${REPO:-TriplePassLabs/tallylock-action-demo}
-WORK=${WORK:-${TMPDIR:-/tmp}/tallylock-action-demo-scenario}
+SERIES=${SERIES:-}
+[[ -z "$SERIES" || "$SERIES" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "SERIES must be a whole number from 1 to 999" >&2; exit 2; }
+# A series shifts every tag (v0.X.Y becomes vSERIES.X.Y), and uses its own gate names, ledger branch and WORK.
+WORK=${WORK:-${TMPDIR:-/tmp}/tallylock-action-demo-scenario${SERIES:+-s$SERIES}}
 STATE=$WORK/state.json
-LEDGER=tallylock-ledger
+GATE=release${SERIES:+-s$SERIES}
+BETA=beta${SERIES:+-s$SERIES}
+LEDGER=tallylock-ledger${SERIES:+-s$SERIES}
+T12_BRANCH=t12-fork-pr${SERIES:+-s$SERIES}
+tg() { if [ -n "$SERIES" ]; then printf '%s\n' "${1/v0./v$SERIES.}"; else printf '%s\n' "$1"; fi; }
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -123,6 +134,11 @@ all_artifacts() { # RUN_ID DEST: every artifact of the run, all attempts
     python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$2/$aid.zip" "$2/$aid"
   done
 }
+no_outputs() { # DIR: no stdout.log, stderr.log or import export file anywhere under DIR
+  local found
+  found=$(find "$1" \( -name stdout.log -o -name stderr.log -o -path '*/import/*' \) -print | head -5)
+  [ -z "$found" ] || { printf '        found: %s\n' $found; return 1; }
+}
 artifact_names() { gh api "repos/$REPO/actions/runs/$1/artifacts?per_page=100" --jq '[.artifacts[].name] | sort | unique | join(" ")'; }
 
 # The repository.
@@ -192,22 +208,28 @@ PY
 }
 
 t6() {
+  if [ -z "$(state_get T-6.secret_reset)" ]; then
+    gh secret delete OPENAI_API_KEY -R "$REPO" >/dev/null 2>&1 || true
+    state_set T-6.secret_reset yes
+  fi
   pin
-  push_tag v0.1.0
+  push_tag $(tg v0.1.0)
   local id report dir plan8
-  id=$(tag_run T-6 release.yml v0.1.0)
+  id=$(tag_run T-6 release.yml $(tg v0.1.0))
   wait_run "$id"
-  dir=$(artifact "$id" tallylock-release)
-  report="$dir/tallylock-release-gate.json"
+  dir=$(artifact "$id" tallylock-$GATE)
+  report="$dir/tallylock-$GATE-gate.json"
   plan8=$(jget "$report" 'd["candidate"]["plan_id"][:8]')
   expect "the run succeeded" eq "$(conclusion "$id")" success
   expect "check, store, release and publish ran" eq "$(job_names "$id")" "check publish release store"
   expect "first adoption" eq "$(jget "$report" 'd["no_baseline"]["value"]')" first_adoption
   expect "no_baseline is a warning" eq "$(jget "$report" '[r["severity"] for r in d["reasons"] if r["code"] == "no_baseline"]')" '["warn"]'
   expect "the store branch exists" gh api "repos/$REPO/branches/$LEDGER" --silent
-  expect "the release carries both files" eq "$(gh release view v0.1.0 -R "$REPO" --json assets --jq '[.assets[].name] | sort | join(" ")')" "tallylock-release-$plan8.tallylock.json tallylock-release-gate.json"
-  expect "gh release verify v0.1.0 passes" gh release verify v0.1.0 -R "$REPO"
-  expect "the attached gate report records the store tip" eq "$(gh release download v0.1.0 -R "$REPO" -p tallylock-release-gate.json -O - | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["store_tip"] or ""))')" 40
+  expect "the release carries both files" eq "$(gh release view $(tg v0.1.0) -R "$REPO" --json assets --jq '[.assets[].name] | sort | join(" ")')" "tallylock-$GATE-$plan8.tallylock.json tallylock-$GATE-gate.json"
+  expect "gh release verify $(tg v0.1.0) passes" gh release verify $(tg v0.1.0) -R "$REPO"
+  rm -rf "$WORK/t6-artifacts" && all_artifacts "$id" "$WORK/t6-artifacts"
+  expect "no artifact of the run holds stdout, stderr or an export file" no_outputs "$WORK/t6-artifacts"
+  expect "the attached gate report records the store tip" eq "$(gh release download $(tg v0.1.0) -R "$REPO" -p tallylock-$GATE-gate.json -O - | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["store_tip"] or ""))')" 40
 }
 
 t7() {
@@ -217,12 +239,12 @@ t7() {
     push_main
     state_set T-7.pushed yes
   fi
-  push_tag v0.2.0
+  push_tag $(tg v0.2.0)
   local id dir report plan tree="$WORK/t7-store"
-  id=$(tag_run T-7 release.yml v0.2.0)
+  id=$(tag_run T-7 release.yml $(tg v0.2.0))
   wait_run "$id"
-  dir=$(artifact "$id" tallylock-release)
-  report="$dir/tallylock-release-gate.json"
+  dir=$(artifact "$id" tallylock-$GATE)
+  report="$dir/tallylock-$GATE-gate.json"
   plan=$(jget "$report" 'd["candidate"]["plan_id"]')
   state_set T-7.plan "$plan"
   expect "the run failed" eq "$(conclusion "$id")" failure
@@ -230,9 +252,11 @@ t7() {
   expect "store still ran" eq "$(job_field "$id" store conclusion)" success
   expect "release was skipped" eq "$(job_field "$id" release conclusion)" skipped
   expect "blocked with claim_worse" eq "$(jget "$report" '[d["verdict"], "claim_worse" in [r["code"] for r in d["reasons"]]]')" '["blocked", true]'
-  expect "no release exists for v0.2.0" not gh release view v0.2.0 -R "$REPO" --json tagName
+  expect "no release exists for $(tg v0.2.0)" not gh release view $(tg v0.2.0) -R "$REPO" --json tagName
   store_tree "$tree"
   expect "the blocked plan is in the store" test -f "$tree/.tallylock/plans/$plan/ledger.jsonl"
+  rm -rf "$WORK/t7-artifacts" && all_artifacts "$id" "$WORK/t7-artifacts"
+  expect "no artifact of the run holds stdout, stderr or an export file" no_outputs "$WORK/t7-artifacts"
 }
 
 t8() {
@@ -251,16 +275,22 @@ t8() {
     sleep 15
   fi
   wait_run "$id" 2
-  dir=$(artifact "$id" tallylock-release)
-  report="$dir/tallylock-release-gate.json"
+  dir=$(artifact "$id" tallylock-$GATE)
+  report="$dir/tallylock-$GATE-gate.json"
   expect "the re-run failed" eq "$(conclusion "$id")" failure
   expect "the gate report is from attempt 2" eq "$(jget "$report" 'd["context"]["run_attempt"]')" 2
   expect "the plan holds both runs' attempts (2 x 3) and is still blocked" eq "$(jget "$report" '[d["candidate"]["runs"], d["verdict"], d["claims"]["pass_rate"]]')" '[6, "blocked", "worse"]'
-  expect "the eval saw OPENAI_API_KEY (its export says set)" has "$(cat "$dir"/tallylock-release-*.tallylock.json)" "OPENAI_API_KEY set"
+  # The eval writes "OPENAI_API_KEY set" or "unset" into its export's identifier, which each attempt's
+  # case-results.json keeps (a kept file in the redacted store). The receipt holds no outputs.
+  store_tree "$WORK/t8-store"
+  plan=$(state_get T-7.plan)
+  expect "the eval of the re-run saw OPENAI_API_KEY (attempts 4 to 6 say set)" eq "$(for n in 4 5 6; do grep -c "OPENAI_API_KEY set" "$WORK/t8-store/.tallylock/plans/$plan/attempts/run-$n/artifacts/case-results.json"; done | tr '\n' ' ')" "1 1 1 "
+  expect "the first run's eval had no key (attempts 1 to 3 say unset)" eq "$(for n in 1 2 3; do grep -c "OPENAI_API_KEY unset" "$WORK/t8-store/.tallylock/plans/$plan/attempts/run-$n/artifacts/case-results.json"; done | tr '\n' ' ')" "1 1 1 "
   rm -rf "$WORK/t8-search" && all_artifacts "$id" "$WORK/t8-search/artifacts"
+  expect "no artifact of the run holds stdout, stderr or an export file" no_outputs "$WORK/t8-search/artifacts"
   store_tree "$WORK/t8-search/store"
   expect "the value is in no artifact, receipt, gate report or store file" not grep -rqF -- "$value" "$WORK/t8-search"
-  expect "the store job does not have OPENAI_API_KEY" has "$(job_log "$id" store)" "OPENAI_API_KEY unset"
+  expect "the store job does not have OPENAI_API_KEY" has "$(job_log "$id" store)" "This job's environment: OPENAI_API_KEY unset"
 }
 
 t9() {
@@ -270,18 +300,18 @@ t9() {
     push_main
     state_set T-9.pushed yes
   fi
-  push_tag v0.2.1
+  push_tag $(tg v0.2.1)
   local id dir report
-  id=$(tag_run T-9 release.yml v0.2.1)
+  id=$(tag_run T-9 release.yml $(tg v0.2.1))
   wait_run "$id"
-  dir=$(artifact "$id" tallylock-release)
-  report="$dir/tallylock-release-gate.json"
+  dir=$(artifact "$id" tallylock-$GATE)
+  report="$dir/tallylock-$GATE-gate.json"
   expect "the run succeeded" eq "$(conclusion "$id")" success
-  expect "compared with v0.1.0" eq "$(jget "$report" 'd["context"]["baseline_tag"]')" v0.1.0
+  expect "compared with $(tg v0.1.0)" eq "$(jget "$report" 'd["context"]["baseline_tag"]')" $(tg v0.1.0)
   expect "the claim line says plan 3 of 3 in repo" has "$(jget "$report" 'd["candidate"]["claim_set"]')" "(3 of 3 in repo)"
   expect "1 earlier plan since the baseline, 1 blocked" eq "$(jget "$report" '[d["earlier_plans"]["count"], d["earlier_plans"]["blocked"]]')" '[1, 1]'
-  expect "the release exists and verifies" gh release verify v0.2.1 -R "$REPO"
-  expect "the release (attach) job does not have OPENAI_API_KEY" has "$(job_log "$id" release)" "OPENAI_API_KEY unset"
+  expect "the release exists and verifies" gh release verify $(tg v0.2.1) -R "$REPO"
+  expect "the release (attach) job does not have OPENAI_API_KEY" has "$(job_log "$id" release)" "This job's environment: OPENAI_API_KEY unset"
 }
 
 t10() {
@@ -291,12 +321,12 @@ t10() {
     push_main
     state_set T-10.pushed yes
   fi
-  push_tag v0.3.0 "$(g rev-parse origin/main)"
+  push_tag $(tg v0.3.0) "$(g rev-parse origin/main)"
   local id dir report
-  id=$(tag_run T-10 release.yml v0.3.0)
+  id=$(tag_run T-10 release.yml $(tg v0.3.0))
   wait_run "$id"
-  dir=$(artifact "$id" tallylock-release)
-  report="$dir/tallylock-release-gate.json"
+  dir=$(artifact "$id" tallylock-$GATE)
+  report="$dir/tallylock-$GATE-gate.json"
   expect "the run failed" eq "$(conclusion "$id")" failure
   expect "blocked with lock_changed" eq "$(jget "$report" '[d["verdict"], "lock_changed" in [r["code"] for r in d["reasons"]]]')" '["blocked", true]'
   if [ -z "$(state_get T-10.restored)" ]; then
@@ -323,12 +353,12 @@ from pathlib import Path
 path = Path(sys.argv[1])
 path.write_bytes(b"".join(path.read_bytes().splitlines(keepends=True)[:-1]))
 PY
-    git -C "$tree" commit -q -am "Truncate the v0.2.0 plan's ledger (T-11)"
+    git -C "$tree" commit -q -am "Truncate the $(tg v0.2.0) plan's ledger (T-11)"
     git -C "$tree" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -q origin "HEAD:refs/heads/$LEDGER"
     g worktree remove --force "$tree"
   fi
-  push_tag v0.3.1 "$(g rev-parse origin/main)"
-  id=$(tag_run T-11 release.yml v0.3.1)
+  push_tag $(tg v0.3.1) "$(g rev-parse origin/main)"
+  id=$(tag_run T-11 release.yml $(tg v0.3.1))
   wait_run "$id"
   expect "the run failed" eq "$(conclusion "$id")" failure
   expect "blocked with ledger_store_rewritten (S-2)" has "$(annotations "$id" check)" "The ledger store branch was rewritten"
@@ -345,80 +375,81 @@ t12() {
   fork="$login/${REPO#*/}"
   gh api "repos/$fork" --silent 2>/dev/null || gh repo fork "$REPO" --clone=false --default-branch-only
   for _ in $(seq 1 30); do gh api "repos/$fork" --silent 2>/dev/null && break; sleep 10; done
+  gh repo sync "$fork" --source "$REPO" --branch main --force
   tip_before=$(store_tip)
   pr=$(state_get T-12.pr)
   if [ -z "$pr" ]; then
-    g checkout -q -B t12-fork-pr origin/main
+    g checkout -q -B $T12_BRANCH origin/main
     printf '\nA line from a fork pull request (T-12).\n' >> "$WORK/repo/README.md"
     g commit -q -am "A fork pull request (T-12)"
-    g push -q --force "https://github.com/$fork.git" HEAD:refs/heads/t12-fork-pr
+    g push -q --force "https://github.com/$fork.git" HEAD:refs/heads/$T12_BRANCH
     g checkout -q main
-    pr=$(gh pr create -R "$REPO" --head "$login:t12-fork-pr" --base main --title "T-12: a fork pull request" \
+    pr=$(gh pr create -R "$REPO" --head "$login:$T12_BRANCH" --base main --title "T-12: a fork pull request" \
       --body "Release check preview from a fork (TallyLock action scenario T-12). Not to be merged.")
     state_set T-12.pr "$pr"
   fi
   id=$(state_get T-12.run)
-  [ -n "$id" ] || id=$(find_run preview.yml t12-fork-pr pull_request)
+  [ -n "$id" ] || id=$(find_run preview.yml $T12_BRANCH pull_request)
   state_set T-12.run "$id"
   wait_run "$id"
-  dir=$(artifact "$id" tallylock-release)
+  dir=$(artifact "$id" tallylock-$GATE)
   expect "the check ran on the fork pull request" eq "$(job_field "$id" check conclusion)" success
   expect "only the check job ran" eq "$(job_names "$id")" check
-  expect "no ledger artifact was uploaded" eq "$(artifact_names "$id")" tallylock-release
-  expect "the eval had no secret (its export says unset)" has "$(cat "$dir"/tallylock-release-*.tallylock.json)" "OPENAI_API_KEY unset"
+  expect "no ledger artifact was uploaded" eq "$(artifact_names "$id")" tallylock-$GATE
+  expect "the check job of the fork pull request had no secret" has "$(job_log "$id" check)" "This job's environment: OPENAI_API_KEY unset"
   expect "nothing was stored" eq "$(store_tip)" "$tip_before"
   gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
 }
 
 t13() {
   local id id2 dir report
-  push_tag beta/v0.4.0-rc1 "$(g rev-parse origin/main)"
-  id=$(tag_run T-13 beta.yml beta/v0.4.0-rc1)
+  push_tag $(tg beta/v0.4.0-rc1) "$(g rev-parse origin/main)"
+  id=$(tag_run T-13 beta.yml $(tg beta/v0.4.0-rc1))
   wait_run "$id"
-  dir=$(artifact "$id" tallylock-beta)
-  expect "the beta prerelease passed as a first adoption" eq "$(jget "$dir/tallylock-beta-gate.json" '[d["verdict"], d["no_baseline"]["value"]]')" '["pass", "first_adoption"]'
-  expect "beta/v0.4.0-rc1 is a prerelease" eq "$(gh release view beta/v0.4.0-rc1 -R "$REPO" --json isPrerelease --jq .isPrerelease)" true
-  push_tag beta/v0.4.0 "$(g rev-parse origin/main)"
+  dir=$(artifact "$id" tallylock-$BETA)
+  expect "the beta prerelease passed as a first adoption" eq "$(jget "$dir/tallylock-$BETA-gate.json" '[d["verdict"], d["no_baseline"]["value"]]')" '["pass", "first_adoption"]'
+  expect "$(tg beta/v0.4.0-rc1) is a prerelease" eq "$(gh release view $(tg beta/v0.4.0-rc1) -R "$REPO" --json isPrerelease --jq .isPrerelease)" true
+  push_tag $(tg beta/v0.4.0) "$(g rev-parse origin/main)"
   id2=$(state_get T-13.run2)
-  [ -n "$id2" ] || id2=$(find_run beta.yml beta/v0.4.0 push)
+  [ -n "$id2" ] || id2=$(find_run beta.yml $(tg beta/v0.4.0) push)
   state_set T-13.run2 "$id2"
   wait_run "$id2"
-  dir=$(artifact "$id2" tallylock-beta)
-  report="$dir/tallylock-beta-gate.json"
+  dir=$(artifact "$id2" tallylock-$BETA)
+  report="$dir/tallylock-$BETA-gate.json"
   expect "the stable beta tag is blocked" eq "$(conclusion "$id2")" failure
   expect "no_baseline not_found, not a first adoption" eq "$(jget "$report" '[d["no_baseline"]["value"], [r["severity"] for r in d["reasons"] if r["code"] == "no_baseline"]]')" '["not_found", ["block"]]'
-  expect "no release for beta/v0.4.0" not gh release view beta/v0.4.0 -R "$REPO" --json tagName
+  expect "no release for $(tg beta/v0.4.0)" not gh release view $(tg beta/v0.4.0) -R "$REPO" --json tagName
 }
 
 t14() {
   local plan id dir report attempt
   plan=$(state_get T-7.plan)
   [ -n "$plan" ] || die "run T-7 first"
-  if ! remote_tag v0.2.2; then
-    g checkout -q --detach v0.2.0
+  if ! remote_tag $(tg v0.2.2); then
+    g checkout -q --detach $(tg v0.2.0)
     edit_calc fix
-    g commit -q -am "Fix multiplication on a branch from v0.2.0 (T-14)"
+    g commit -q -am "Fix multiplication on a branch from $(tg v0.2.0) (T-14)"
     gh variable set TALLYLOCK_ON_EARLIER_BLOCKED --body block -R "$REPO"
-    push_tag v0.2.2 HEAD
+    push_tag $(tg v0.2.2) HEAD
     g checkout -q main
   fi
-  id=$(tag_run T-14 release.yml v0.2.2)
+  id=$(tag_run T-14 release.yml $(tg v0.2.2))
   wait_run "$id"
   attempt=$(gh run view "$id" -R "$REPO" --json attempt --jq .attempt)
   if [ "$attempt" = 1 ]; then
-    dir=$(artifact "$id" tallylock-release)
-    report="$dir/tallylock-release-gate.json"
-    expect "on-earlier-blocked: block stops v0.2.2" eq "$(jget "$report" '[d["verdict"], [r["severity"] for r in d["reasons"] if r["code"] == "earlier_plans_blocked"]]')" '["blocked", ["block"]]'
-    expect "compared with v0.1.0" eq "$(jget "$report" 'd["context"]["baseline_tag"]')" v0.1.0
-    expect "the blocked v0.2.0 plan is listed as blocked" eq "$(jget "$report" "[p['stored_verdict'] for p in d['earlier_plans']['plans'] if p['plan_id'] == '$plan']")" '["blocked"]'
+    dir=$(artifact "$id" tallylock-$GATE)
+    report="$dir/tallylock-$GATE-gate.json"
+    expect "on-earlier-blocked: block stops $(tg v0.2.2)" eq "$(jget "$report" '[d["verdict"], [r["severity"] for r in d["reasons"] if r["code"] == "earlier_plans_blocked"]]')" '["blocked", ["block"]]'
+    expect "compared with $(tg v0.1.0)" eq "$(jget "$report" 'd["context"]["baseline_tag"]')" $(tg v0.1.0)
+    expect "the blocked $(tg v0.2.0) plan is listed as blocked" eq "$(jget "$report" "[p['stored_verdict'] for p in d['earlier_plans']['plans'] if p['plan_id'] == '$plan']")" '["blocked"]'
     state_set T-14.block_failed "$FAILS"
     gh variable set TALLYLOCK_ON_EARLIER_BLOCKED --body warn -R "$REPO"
     gh run rerun "$id" -R "$REPO"
     sleep 15
   fi
   wait_run "$id" 2
-  dir=$(artifact "$id" tallylock-release)
-  report="$dir/tallylock-release-gate.json"
+  dir=$(artifact "$id" tallylock-$GATE)
+  report="$dir/tallylock-$GATE-gate.json"
   expect "with warn, the re-run of the same tag passes" eq "$(conclusion "$id")" success
   expect "the warning names the earlier blocked plans" eq "$(jget "$report" '[r["severity"] for r in d["reasons"] if r["code"] == "earlier_plans_blocked"]')" '["warn"]'
   expect "at least 1 earlier plan blocked (v0.2.0's)" eq "$(jget "$report" "d['earlier_plans']['blocked'] >= 1 and any(p['plan_id'] == '$plan' for p in d['earlier_plans']['plans'])")" true
@@ -437,8 +468,8 @@ t15() {
     force_store "$rebuilt"
     state_set T-15.rebuilt "$rebuilt"
   fi
-  push_tag v0.4.1 "$(g rev-parse origin/main)"
-  id=$(tag_run T-15 release.yml v0.4.1)
+  push_tag $(tg v0.4.1) "$(g rev-parse origin/main)"
+  id=$(tag_run T-15 release.yml $(tg v0.4.1))
   wait_run "$id"
   expect "the run failed" eq "$(conclusion "$id")" failure
   expect "blocked with ledger_store_rewritten (S-8)" has "$(annotations "$id" check)" "The ledger store branch was rebuilt"
@@ -465,6 +496,11 @@ run_case() { # T-N FUNCTION
   if [ "$FAILS" = 0 ]; then state_set "$case.result" PASS; else state_set "$case.result" FAIL; fi
   printf '%s %s %s\n' "$(state_get "$case.result")" "$case" "$url"
 }
+
+# The workflows read the gate names and the store branch from repository variables.
+gh variable set TALLYLOCK_GATE_NAME --body "$GATE" -R "$REPO"
+gh variable set TALLYLOCK_BETA_NAME --body "$BETA" -R "$REPO"
+gh variable set TALLYLOCK_LEDGER_BRANCH --body "$LEDGER" -R "$REPO"
 
 CASES=(T-6:t6 T-7:t7 T-8:t8 T-9:t9 T-10:t10 T-11:t11 T-12:t12 T-13:t13 T-14:t14 T-15:t15)
 wanted=${1:-all}

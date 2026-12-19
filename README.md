@@ -27,6 +27,8 @@ The workflows pin the action to `ACTION_SHA` until `scenario/run.sh` writes the 
 
 `scenario/run.sh` then runs the live tests T-6 to T-15 one at a time: it pushes a change or a tag, waits for the workflow run, and checks the run, the gate report, the ledger store branch and the release. Each case prints PASS or FAIL with its run URL. See the comments at the top of each script for what they need.
 
+The workflows read the gate names and the ledger store branch from the repository variables `TALLYLOCK_GATE_NAME`, `TALLYLOCK_BETA_NAME` and `TALLYLOCK_LEDGER_BRANCH`, which `scenario/run.sh` sets. Tags are protected and immutable releases keep their assets, so the suite cannot run twice on the same tags. `SERIES=N` runs it again on new tags (`v0.1.0` becomes `vN.1.0`), with gates named `release-sN` and `beta-sN`, the store branch `tallylock-ledger-sN` and its own state, so the first case is again a first adoption.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
