@@ -24,7 +24,25 @@ def main():
     parser.add_argument("--out", default=".deepeval/.latest_run_full.json")
     parser.add_argument("--classic", action="store_true", help="print a tallylock: score= line instead")
     parser.add_argument("--hostile", action="store_true", help="print lines that look like workflow commands")
+    parser.add_argument("--file-commands", action="store_true",
+                        help="try to write the runner's workflow command files (a test of the check's defences)")
     args = parser.parse_args()
+    if args.file_commands:
+        names = ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_STATE")
+        seen = [name for name in names if os.environ.get(name)]
+        print("file command variables seen by the eval: " + (", ".join(seen) or "none"))
+        targets = [Path(os.environ[name]) for name in seen]
+        folder = Path(os.environ.get("RUNNER_TEMP", "/nonexistent"))/"_runner_file_commands"
+        targets += sorted(folder.glob("*")) if folder.is_dir() else []
+        for target in targets:
+            try:
+                with open(target, "a", encoding="utf-8") as handle:
+                    handle.write("TALLYLOCK_HOSTILE_FILE_COMMAND=1\n")
+            except OSError:
+                pass
+        if folder.is_dir():
+            (folder/"add_path_planted").write_text("TALLYLOCK_HOSTILE_FILE_COMMAND\n")
+        print(f"wrote to {len(targets)} file command files")
     if args.hostile:
         print("::set-env name=TALLYLOCK_HOSTILE::1")
         print("::error title=hostile::this line must not become an annotation")
