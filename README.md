@@ -1,0 +1,32 @@
+# TallyLock release check demo
+
+A small project that shows the [TallyLock release check](https://github.com/TriplePassLabs/tallylock-action) on real GitHub runs. Its "model" is integer arithmetic in `src/calc.py`. Its eval, `evals/run_eval.py`, checks six cases from `evals/cases.json` and writes the export DeepEval would write. It needs no network and no API key. The export says whether `OPENAI_API_KEY` was set, never its value.
+
+`evals/lock.json` locks the six cases and the rules in `evals/rules/`. It was made with TallyLock 0.2.0b2 from PyPI:
+
+```sh
+python evals/run_eval.py --seed reference --out reference.json
+tallylock lock new --profile deepeval-test-run-v1 --cases-from reference.json --name "demo arithmetic set" \
+  --pass-rule evals/rules/pass-rule.json --cost evals/rules/cost.json \
+  --interventions evals/rules/interventions.json --out evals/lock.json
+```
+
+`evals/lock-v2.json` is the same set under another name, used once to show that a lock change blocks.
+
+## Workflows
+
+- `release.yml` is the example workflow of the action's README: a tag `v*` runs the check, the store and, when the check passed, the release.
+- `beta.yml` is a second gate, `beta`, on tags `beta/v*`. A tag with a hyphen makes a prerelease.
+- `preview.yml` runs the check on pull requests, fork pull requests included. It stores nothing and creates no release.
+
+The workflows pin the action to `ACTION_SHA` until `scenario/run.sh` writes the commit under test.
+
+## The scenario
+
+`scenario/setup.sh` turns on the repository settings the release check relies on: immutable releases, a read-only default token, a tag ruleset on `v*` and `beta/v*`, a branch ruleset on `tallylock-ledger`, and an environment `release` that only these tags can deploy to.
+
+`scenario/run.sh` then runs the live tests T-6 to T-15 one at a time: it pushes a change or a tag, waits for the workflow run, and checks the run, the gate report, the ledger store branch and the release. Each case prints PASS or FAIL with its run URL. See the comments at the top of each script for what they need.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
