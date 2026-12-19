@@ -9,8 +9,8 @@
 #           FORCE=1 to run a case again that already passed.
 #           SERIES=N to run the whole suite again on new tags: v0.1.0 becomes vN.1.0, beta/v0.4.0-rc1 becomes
 #           beta/vN.4.0-rc1, the gates are named release-sN and beta-sN, the store branch is tallylock-ledger-sN,
-#           and WORK and the state are the series' own. The script sets the repository variables the workflows
-#           read (TALLYLOCK_GATE_NAME, TALLYLOCK_BETA_NAME, TALLYLOCK_LEDGER_BRANCH) before the first case.
+#           and WORK and the state are the series' own. The first case writes these names into the workflows
+#           literally, with the action commit, because fork pull request runs get no repository variables.
 #
 # Run scenario/setup.sh once first. Then run every case in order, or one case:
 #   bash scenario/run.sh all
@@ -192,17 +192,23 @@ tag_run() { # CASE WORKFLOW TAG: the recorded run of the case, or the newest run
 
 # The cases.
 pin() {
-  python3 - "$WORK/repo/.github/workflows" "$ACTION_SHA" <<'PY'
+  # The commit, the gate names and the store branch are written into the workflows literally: a fork pull
+  # request run gets no repository variables, so nothing a check needs may come from vars.
+  python3 - "$WORK/repo/.github/workflows" "$ACTION_SHA" "$GATE" "$BETA" "$LEDGER" <<'PY'
 import re, sys
 from pathlib import Path
-for path in Path(sys.argv[1]).glob("*.yml"):
+folder, sha, gate, beta, ledger = sys.argv[1:]
+for path in Path(folder).glob("*.yml"):
     text = path.read_text()
-    new = re.sub(r"(TriplePassLabs/tallylock-action(?:/store|/attach)?)@(?:ACTION_SHA|[0-9a-f]{40})",
-                 rf"\g<1>@{sys.argv[2]}", text)
-    path.write_text(new)
+    text = re.sub(r"(TriplePassLabs/tallylock-action(?:/store|/attach)?)@(?:ACTION_SHA|[0-9a-f]{40})",
+                  rf"\g<1>@{sha}", text)
+    text = re.sub(r"(?m)^(\s+name: )release(?:-s[0-9]+)?$", rf"\g<1>{gate}", text)
+    text = re.sub(r"(?m)^(\s+name: )beta(?:-s[0-9]+)?$", rf"\g<1>{beta}", text)
+    text = re.sub(r"(?m)^(\s+ledger-branch: )tallylock-ledger(?:-s[0-9]+)?$", rf"\g<1>{ledger}", text)
+    path.write_text(text)
 PY
   if ! g diff --quiet; then
-    g commit -q -am "Pin tallylock-action to ${ACTION_SHA:0:12}"
+    g commit -q -am "Pin tallylock-action to ${ACTION_SHA:0:12}${SERIES:+, series $SERIES gate names and store branch}"
     push_main
   fi
 }
@@ -479,37 +485,52 @@ t15() {
   fi
 }
 
-run_case() { # T-N FUNCTION
-  local case=$1 fn=$2 id url
-  if [ "$(state_get "$case.result")" = PASS ] && [ "${FORCE:-0}" != 1 ]; then
-    printf 'PASS %s (recorded) %s\n' "$case" "$(state_get "$case.url")"
+run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run URL
+  local tcase=$1 fn=$2 id url
+  if [ "$(state_get "$tcase.result")" = PASS ] && [ "${FORCE:-0}" != 1 ]; then
+    printf 'PASS %s (recorded) %s\n' "$tcase" "$(state_get "$tcase.url")"
     return 0
   fi
-  printf '== %s\n' "$case"
+  printf '== %s\n' "$tcase"
   FAILS=0
+  state_set "$tcase.result" RUNNING
   prepare
   "$fn"
-  id=$(state_get "$case.run")
-  url=$([ -n "$id" ] && url_of "$id" || true)
-  [ "$case" = T-8 ] && url=$(url_of "$(state_get T-7.run)")/attempts/2
-  state_set "$case.url" "$url"
-  if [ "$FAILS" = 0 ]; then state_set "$case.result" PASS; else state_set "$case.result" FAIL; fi
-  printf '%s %s %s\n' "$(state_get "$case.result")" "$case" "$url"
+  id=$(state_get "$tcase.run")
+  url=""
+  if [ -n "$id" ]; then url=$(url_of "$id"); fi
+  if [ "$tcase" = T-8 ]; then url="$(url_of "$(state_get T-7.run)")/attempts/2"; fi
+  state_set "$tcase.url" "$url"
+  if [ "$FAILS" = 0 ]; then state_set "$tcase.result" PASS; else state_set "$tcase.result" FAIL; fi
+  printf '%s %s %s\n' "$(state_get "$tcase.result")" "$tcase" "$url"
 }
-
-# The workflows read the gate names and the store branch from repository variables.
-gh variable set TALLYLOCK_GATE_NAME --body "$GATE" -R "$REPO"
-gh variable set TALLYLOCK_BETA_NAME --body "$BETA" -R "$REPO"
-gh variable set TALLYLOCK_LEDGER_BRANCH --body "$LEDGER" -R "$REPO"
 
 CASES=(T-6:t6 T-7:t7 T-8:t8 T-9:t9 T-10:t10 T-11:t11 T-12:t12 T-13:t13 T-14:t14 T-15:t15)
 wanted=${1:-all}
+selected=()
 for item in "${CASES[@]}"; do
-  if [ "$wanted" = all ] || [ "$wanted" = "${item%%:*}" ]; then
-    run_case "${item%%:*}" "${item##*:}"
+  if [ "$wanted" = all ] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
+done
+[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all or T-6 to T-15"
+# Each case runs in a subshell, so a case that stops on an error is recorded as FAIL and the rest still run.
+# (errexit is switched on inside the subshell explicitly: in an if or || context bash would ignore it.)
+for item in "${selected[@]}"; do
+  set +e
+  (set -e; run_case "${item%%:*}" "${item##*:}")
+  rc=$?
+  set -e
+  if [ "$rc" != 0 ]; then
+    printf 'FAIL %s stopped on an error (exit %s, see above)\n' "${item%%:*}" "$rc"
+    state_set "${item%%:*}.result" FAIL
   fi
 done
 printf '\nResults (also in %s):\n' "$STATE"
+status=0
 for item in "${CASES[@]}"; do
-  printf '%-6s %-5s %s\n' "${item%%:*}" "$(state_get "${item%%:*}.result")" "$(state_get "${item%%:*}.url")"
+  result=$(state_get "${item%%:*}.result")
+  printf '%-6s %-7s %s\n' "${item%%:*}" "${result:-not run}" "$(state_get "${item%%:*}.url")"
 done
+for item in "${selected[@]}"; do
+  [ "$(state_get "${item%%:*}.result")" = PASS ] || status=1
+done
+exit "$status"
