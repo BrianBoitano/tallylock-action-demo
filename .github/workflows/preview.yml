@@ -34,7 +34,7 @@ jobs:
           if [ -n "${OPENAI_API_KEY:-}" ]; then echo "This job's environment: OPENAI_API_KEY set"; else echo "This job's environment: OPENAI_API_KEY unset"; fi
 
       - name: Run the locked tests and compare with the previous release
-        uses: TriplePassLabs/tallylock-action@2b6277cda5b1eecf6cd79325953206beb4ac4468 # v1.0.0
+        uses: TriplePassLabs/tallylock-action@0f992f3d72ba9ef0e4b7c7ff8481bb0586fcef2a # v1.0.0
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:

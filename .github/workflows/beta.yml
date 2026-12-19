@@ -36,7 +36,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous beta release
         id: gate
-        uses: TriplePassLabs/tallylock-action@2b6277cda5b1eecf6cd79325953206beb4ac4468 # v1.0.0
+        uses: TriplePassLabs/tallylock-action@0f992f3d72ba9ef0e4b7c7ff8481bb0586fcef2a # v1.0.0
         with:
           name: ${{ vars.TALLYLOCK_BETA_NAME || 'beta' }}
           ledger-branch: ${{ vars.TALLYLOCK_LEDGER_BRANCH || 'tallylock-ledger' }}
@@ -57,7 +57,7 @@ jobs:
     steps:
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@2b6277cda5b1eecf6cd79325953206beb4ac4468 # v1.0.0
+        uses: TriplePassLabs/tallylock-action/store@0f992f3d72ba9ef0e4b7c7ff8481bb0586fcef2a # v1.0.0
         with:
           name: ${{ vars.TALLYLOCK_BETA_NAME || 'beta' }}
           ledger-branch: ${{ vars.TALLYLOCK_LEDGER_BRANCH || 'tallylock-ledger' }}
@@ -72,7 +72,7 @@ jobs:
       contents: write
     steps:
       - name: Create the prerelease or release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@2b6277cda5b1eecf6cd79325953206beb4ac4468 # v1.0.0
+        uses: TriplePassLabs/tallylock-action/attach@0f992f3d72ba9ef0e4b7c7ff8481bb0586fcef2a # v1.0.0
         with:
           name: ${{ vars.TALLYLOCK_BETA_NAME || 'beta' }}
           store-tip: ${{ needs.store.outputs.tip }}
