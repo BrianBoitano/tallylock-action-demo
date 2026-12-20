@@ -564,7 +564,7 @@ label_checks() { # CASE TAG: the three assets, verify-asset on each, and the rea
   receipt="tallylock-$GATE-$plan8.tallylock.json"
   label="tallylock-$GATE-$plan8.tallylock.label.sigstore.json"
   names=$(gh release view "$tag" -R "$REPO" --json assets --jq '[.assets[].name] | sort | join(" ")')
-  expect "the release has three assets: receipt file, gate report, signed label" eq "$names" "$receipt tallylock-$GATE-gate.json $label"
+  expect "the release has three assets: receipt file, gate report, signed label" eq "$names" "$(printf '%s\n' "$receipt" "tallylock-$GATE-gate.json" "$label" | LC_ALL=C sort | paste -sd ' ' -)"
   for asset in "$receipt" "tallylock-$GATE-gate.json" "$label"; do
     expect "gh release verify-asset $tag $asset" gh release verify-asset "$tag" "$dir/$asset" -R "$REPO"
   done
