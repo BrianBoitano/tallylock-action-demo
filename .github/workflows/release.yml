@@ -75,16 +75,22 @@ jobs:
     environment: release
     permissions:
       contents: write
+      id-token: write
     steps:
       - name: Show whether this job can see OPENAI_API_KEY (T-8)
         run: |
           if [ -n "${OPENAI_API_KEY:-}" ]; then echo "This job's environment: OPENAI_API_KEY set"; else echo "This job's environment: OPENAI_API_KEY unset"; fi
+
+      - name: Block Sigstore's signing services when TL5_BLOCK_SIGSTORE is true (T-L5)
+        if: ${{ vars.TL5_BLOCK_SIGSTORE == 'true' }}
+        run: echo '127.0.0.1 fulcio.sigstore.dev rekor.sigstore.dev' | sudo tee -a /etc/hosts
 
       - name: Create the release with the receipt attached
         uses: TriplePassLabs/tallylock-action/attach@a7fb3537903763b52cbbb2a2d7f0ac64e5dbddd7 # v1.0.0
         with:
           name: release-s4
           store-tip: ${{ needs.store.outputs.tip }}
+          sign: 'true'
 
   publish:
     needs: release
@@ -92,6 +98,5 @@ jobs:
     environment: release
     permissions:
       contents: read
-      id-token: write
     steps:
       - run: echo "Publish packages here. This job runs only after the check passed and the release exists."
