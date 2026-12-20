@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Live scenario T-6 to T-15 of the TallyLock release check (spec 9.3) on the demo repository.
+# Live scenario T-6 to T-15 of the TallyLock release check (spec 9.3) on the demo repository, and T-L1 to T-L7
+# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5).
 #
 # Needs gh, git and python3, and in the environment:
 #   GH_TOKEN    a token with admin rights on the demo repository, the workflow scope and the right to fork it.
@@ -15,6 +16,11 @@
 # Run scenario/setup.sh once first. Then run every case in order, or one case:
 #   bash scenario/run.sh all
 #   bash scenario/run.sh T-9
+#   SERIES=4 bash scenario/run.sh signed    (T-L1, T-L2, T-L3, T-L4, T-L5, T-L7, in that order)
+#   SERIES=4 bash scenario/run.sh T-L4
+# The signed-label cases need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later, set
+# sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock 0.2.0b3 for the
+# reader's check only from that commit's hash-pinned requirements/sign/tallylock-0.2.0b3.txt (pip and venv needed).
 # Each case pushes one change at a time, waits for its workflow run, checks the run, the gate report, the store
 # branch and the release, and prints PASS or FAIL with the run URL. State (run IDs, what was pushed, results)
 # is kept in $WORK/state.json, so a case whose tag was already pushed re-checks its recorded run instead of
@@ -30,6 +36,7 @@ GATE=release${SERIES:+-s$SERIES}
 BETA=beta${SERIES:+-s$SERIES}
 LEDGER=tallylock-ledger${SERIES:+-s$SERIES}
 T12_BRANCH=t12-fork-pr${SERIES:+-s$SERIES}
+TL7_BRANCH=tl7-fork-pr${SERIES:+-s$SERIES}
 tg() { if [ -n "$SERIES" ]; then printf '%s\n' "${1/v0./v$SERIES.}"; else printf '%s\n' "$1"; fi; }
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
 
@@ -485,6 +492,236 @@ t15() {
   fi
 }
 
+
+# Signed labels (TallyLock 0.2 step 5, spec 8.5): T-L1 to T-L5 and T-L7. T-L6 needs a private repository and
+# is the owner's. These cases use tags vS.10.0 to vS.11.2 (S is the series, 0 without one), which T-6 to T-15
+# never use, and they need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later.
+tl_tag() { tg "$1"; }
+TL_SIGN_FILE=requirements/sign/tallylock-0.2.0b3.txt
+tl() { "$WORK/tl-venv/bin/tallylock" "$@"; }
+tl_install() { # TallyLock 0.2.0b3 with the sign extra, installed only from the action's hash-pinned sign file
+  if [ -x "$WORK/tl-venv/bin/tallylock" ] && [ "$(tl --version)" = 0.2.0b3 ]; then return 0; fi
+  gh api "repos/TriplePassLabs/tallylock-action/contents/$TL_SIGN_FILE?ref=$ACTION_SHA" \
+    -H "Accept: application/vnd.github.raw" > "$WORK/tl-sign.txt"
+  rm -rf "$WORK/tl-venv"
+  python3 -m venv "$WORK/tl-venv"
+  "$WORK/tl-venv/bin/python" -m pip install -q --disable-pip-version-check --require-hashes --only-binary :all: \
+    --no-deps -r "$WORK/tl-sign.txt"
+  [ "$(tl --version)" = 0.2.0b3 ] || die "the hashed install did not give tallylock 0.2.0b3"
+}
+sign_config() { # on | drop-id-token | restore-id-token: edit release.yml, then commit and push when it changed
+  python3 - "$WORK/repo/.github/workflows/release.yml" "$1" <<'PY'
+import re, sys
+from pathlib import Path
+path, mode = Path(sys.argv[1]), sys.argv[2]
+text = path.read_text()
+release = re.compile(r"(?m)^(    environment: release\n    permissions:\n      contents: write\n)(      id-token: write\n)?")
+if mode == "on":
+    # id-token: write on the release job only; sign: 'true' on attach; the T-L5 step, off unless the variable is set.
+    text = release.sub(r"\g<1>      id-token: write\n", text, count=1)
+    text = re.sub(r"(?m)^(    permissions:\n      contents: read\n)      id-token: write\n(    steps:\n      - run: echo \"Publish)",
+                  r"\g<1>\g<2>", text)
+    attach = re.compile(r"(?m)^      - name: Create the release with the receipt attached\n"
+                        r"        uses: (TriplePassLabs/tallylock-action/attach@[0-9a-f]{40}[^\n]*)\n"
+                        r"        with:\n((?:          [^\n]*\n)*)")
+    match = attach.search(text)
+    assert match, "the attach step was not found"
+    block = match.group(0)
+    if "sign: 'true'" not in block:
+        block = block + "          sign: 'true'\n"
+    if "TL5_BLOCK_SIGSTORE" not in text:
+        block = ("      - name: Block Sigstore's signing services when TL5_BLOCK_SIGSTORE is true (T-L5)\n"
+                 "        if: ${{ vars.TL5_BLOCK_SIGSTORE == 'true' }}\n"
+                 "        run: echo '127.0.0.1 fulcio.sigstore.dev rekor.sigstore.dev' | sudo tee -a /etc/hosts\n\n"
+                 + block)
+    text = text[:match.start()] + block + text[match.end():]
+elif mode == "drop-id-token":
+    text = release.sub(r"\g<1>", text, count=1)
+elif mode == "restore-id-token":
+    text = release.sub(r"\g<1>      id-token: write\n", text, count=1)
+path.write_text(text)
+PY
+  if ! g diff --quiet; then
+    g commit -q -am "Signed labels: $1 (T-L${SERIES:+, series $SERIES})"
+    push_main
+  fi
+}
+push_atag() { # TAG: an annotated tag on HEAD, unless the remote already has it
+  if remote_tag "$1"; then echo "  (tag $1 already pushed; checking its recorded run)"; return 0; fi
+  g tag -a -m "Annotated release tag $1 (T-L4)" "$1" HEAD
+  g push -q origin "refs/tags/$1"
+}
+no_release_or_draft() { # TAG: no release, draft or not, for the tag (the list shows drafts to a writer)
+  eq "$(gh api "repos/$REPO/releases?per_page=100" --jq "[.[] | select(.tag_name == \"$1\")] | length")" 0
+}
+label_checks() { # CASE TAG: the three assets, verify-asset on each, and the reader's label verify
+  local tag=$2 dir="$WORK/$1-assets" commit plan8 report receipt label names asset
+  commit=$(g rev-parse "refs/tags/$tag^{commit}")
+  rm -rf "$dir" && mkdir -p "$dir"
+  gh release download "$tag" -R "$REPO" -D "$dir"
+  report="$dir/tallylock-$GATE-gate.json"
+  plan8=$(jget "$report" 'd["candidate"]["plan_id"][:8]')
+  receipt="tallylock-$GATE-$plan8.tallylock.json"
+  label="tallylock-$GATE-$plan8.tallylock.label.sigstore.json"
+  names=$(gh release view "$tag" -R "$REPO" --json assets --jq '[.assets[].name] | sort | join(" ")')
+  expect "the release has three assets: receipt file, gate report, signed label" eq "$names" "$receipt tallylock-$GATE-gate.json $label"
+  for asset in "$receipt" "tallylock-$GATE-gate.json" "$label"; do
+    expect "gh release verify-asset $tag $asset" gh release verify-asset "$tag" "$dir/$asset" -R "$REPO"
+  done
+  tl_install
+  local code=0
+  tl label verify "$dir/$receipt" "$dir/$label" --github "$REPO" --json > "$dir/label-verify.json" || code=$?
+  tl label verify "$dir/$receipt" "$dir/$label" --github "$REPO" --human > "$dir/label-verify.txt" || true
+  expect "tallylock label verify --github $REPO exits 0" eq "$code" 0
+  expect "the label is signed" eq "$(jget "$dir/label-verify.json" 'd["state"]')" signed
+  expect "the certificate names the tag refs/tags/$tag" eq "$(jget "$dir/label-verify.json" 'd["signer"]["github"]["ref"]')" "refs/tags/$tag"
+  expect "the human output names the tag and the commit ${commit:0:8}" has "$(cat "$dir/label-verify.txt")" "of refs/tags/$tag, commit ${commit:0:8}"
+  state_set "$1.label_digest" "$(jget "$dir/label-verify.json" 'd["signer"]["github"]["digest"]')"
+  state_set "$1.commit_binding" "$(jget "$dir/label-verify.json" 'd["signer"]["github"]["commit_binding"]')"
+  state_set "$1.log_index" "$(jget "$dir/label-verify.json" 'd["log"]["log_index"]')"
+}
+
+tl1() {
+  pin
+  sign_config on
+  push_tag $(tl_tag v0.10.0)
+  local id tag=$(tl_tag v0.10.0)
+  id=$(tag_run T-L1 release.yml "$tag")
+  wait_run "$id"
+  expect "the run succeeded" eq "$(conclusion "$id")" success
+  expect "check, store, release and publish ran" eq "$(job_names "$id")" "check publish release store"
+  label_checks T-L1 "$tag"
+  expect "commit binding matched (a lightweight tag)" eq "$(state_get T-L1.commit_binding)" matched
+  expect "the certificate's commit is the tagged commit" eq "$(state_get T-L1.label_digest)" "$(g rev-parse "refs/tags/$tag^{commit}")"
+}
+
+tl2() {
+  local id tag=$(tl_tag v0.10.1)
+  pin
+  if ! remote_tag "$tag"; then
+    sign_config on
+    sign_config drop-id-token
+  fi
+  push_tag "$tag"
+  id=$(tag_run T-L2 release.yml "$tag")
+  wait_run "$id"
+  expect "the run failed" eq "$(conclusion "$id")" failure
+  expect "the check passed" eq "$(job_field "$id" check conclusion)" success
+  expect "the release job failed" eq "$(job_field "$id" release conclusion)" failure
+  expect "the release job names no_identity_token" has "$(job_log "$id" release)" "No identity token for signing"
+  expect "no release or draft exists for $tag" no_release_or_draft "$tag"
+  sign_config restore-id-token
+}
+
+tl3() {
+  pin
+  sign_config on
+  if [ -z "$(state_get T-L3.pushed)" ]; then
+    edit_calc break
+    g commit -q -am "Break multiplication (T-L3)"
+    push_main
+    state_set T-L3.pushed yes
+  fi
+  push_tag $(tl_tag v0.11.0)
+  local id dir report tag=$(tl_tag v0.11.0)
+  id=$(tag_run T-L3 release.yml "$tag")
+  wait_run "$id"
+  dir=$(artifact "$id" tallylock-$GATE)
+  report="$dir/tallylock-$GATE-gate.json"
+  expect "the run failed" eq "$(conclusion "$id")" failure
+  expect "the gate blocked" eq "$(jget "$report" 'd["verdict"]')" blocked
+  expect "the release job (the only one that signs) was skipped" eq "$(job_field "$id" release conclusion)" skipped
+  expect "no release or draft exists for $tag, so no label" no_release_or_draft "$tag"
+  expect "no job of the run called label sign" not has "$(job_log "$id" check)$(job_log "$id" store)" "label sign"
+  if [ -z "$(state_get T-L3.fixed)" ]; then
+    edit_calc fix
+    g commit -q -am "Fix multiplication (T-L3)"
+    push_main
+    state_set T-L3.fixed yes
+  fi
+}
+
+tl4() {
+  local id tag=$(tl_tag v0.11.1) digest kind head pointed
+  pin
+  sign_config on
+  push_atag "$tag"
+  id=$(tag_run T-L4 release.yml "$tag")
+  wait_run "$id"
+  expect "the run succeeded" eq "$(conclusion "$id")" success
+  expect "$tag is an annotated tag" eq "$(g cat-file -t "refs/tags/$tag")" tag
+  label_checks T-L4 "$tag"
+  expect "commit binding matched or tag_declared" has " matched tag_declared " " $(state_get T-L4.commit_binding) "
+  digest=$(state_get T-L4.label_digest)
+  head=$(g rev-parse "refs/tags/$tag^{commit}")
+  kind=$(g cat-file -t "$digest")
+  if [ "$kind" = tag ]; then pointed=$(g cat-file -p "$digest" | sed -n 's/^object //p'); else pointed=$digest; fi
+  printf '        .1.13 is a %s: %s\n' "$kind" "$digest"
+  expect "git cat-file -p of the certificate's .1.13 points to the plan head" eq "$pointed" "$head"
+}
+
+tl5() {
+  local id tag=$(tl_tag v0.11.2) attempt
+  pin
+  sign_config on
+  id=$(state_get T-L5.run)
+  if [ -z "$id" ]; then
+    gh variable set TL5_BLOCK_SIGSTORE --body true -R "$REPO"
+    push_tag "$tag" "$(g rev-parse origin/main)"
+  fi
+  id=$(tag_run T-L5 release.yml "$tag")
+  attempt=$(gh run view "$id" -R "$REPO" --json attempt --jq .attempt)
+  if [ "$attempt" = 1 ]; then
+    wait_run "$id"
+    expect "with fulcio and rekor mapped to 127.0.0.1 the run failed" eq "$(conclusion "$id")" failure
+    expect "the release job failed with sign_failed" has "$(job_log "$id" release)" "Signing the receipt file failed, so no release was created."
+    expect "the block step ran" has "$(job_log "$id" release)" "127.0.0.1 fulcio.sigstore.dev rekor.sigstore.dev"
+    expect "no release or draft exists for $tag" no_release_or_draft "$tag"
+    state_set T-L5.blocked_fails "$FAILS"
+    gh variable set TL5_BLOCK_SIGSTORE --body false -R "$REPO"
+    gh run rerun "$id" --failed -R "$REPO"
+    sleep 15
+  fi
+  wait_run "$id" 2
+  expect "the re-run without the block step succeeded" eq "$(conclusion "$id")" success
+  expect "the re-run skipped the block step" hasnt "$(job_log "$id" release)" "127.0.0.1 fulcio.sigstore.dev"
+  label_checks T-L5 "$tag"
+}
+
+tl7() {
+  local login fork pr id tip_before releases_before
+  pin
+  sign_config on
+  login=$(gh api user --jq .login)
+  fork="$login/${REPO#*/}"
+  gh api "repos/$fork" --silent 2>/dev/null || gh repo fork "$REPO" --clone=false --default-branch-only
+  for _ in $(seq 1 30); do gh api "repos/$fork" --silent 2>/dev/null && break; sleep 10; done
+  gh repo sync "$fork" --source "$REPO" --branch main --force
+  tip_before=$(store_tip)
+  releases_before=$(gh api "repos/$REPO/releases?per_page=100" --jq length)
+  pr=$(state_get T-L7.pr)
+  if [ -z "$pr" ]; then
+    g checkout -q -B $TL7_BRANCH origin/main
+    printf '\nA line from a fork pull request (T-L7, sign: true on main).\n' >> "$WORK/repo/README.md"
+    g commit -q -am "A fork pull request (T-L7)"
+    g push -q --force "https://github.com/$fork.git" HEAD:refs/heads/$TL7_BRANCH
+    g checkout -q main
+    pr=$(gh pr create -R "$REPO" --head "$login:$TL7_BRANCH" --base main --title "T-L7: a fork pull request" \
+      --body "Release check preview from a fork, with signing on in release.yml (TallyLock action scenario T-L7). Not to be merged.")
+    state_set T-L7.pr "$pr"
+  fi
+  id=$(state_get T-L7.run)
+  [ -n "$id" ] || id=$(find_run preview.yml $TL7_BRANCH pull_request)
+  state_set T-L7.run "$id"
+  wait_run "$id"
+  expect "the check ran on the fork pull request" eq "$(job_field "$id" check conclusion)" success
+  expect "only the check job ran: no store, no attach" eq "$(job_names "$id")" check
+  expect "no ledger artifact was uploaded" eq "$(artifact_names "$id")" tallylock-$GATE
+  expect "nothing was stored" eq "$(store_tip)" "$tip_before"
+  expect "no release was created" eq "$(gh api "repos/$REPO/releases?per_page=100" --jq length)" "$releases_before"
+  expect "no label: the run never called label sign" not has "$(job_log "$id" check)" "label sign"
+  gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
+}
 run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run URL
   local tcase=$1 fn=$2 id url
   if [ "$(state_get "$tcase.result")" = PASS ] && [ "${FORCE:-0}" != 1 ]; then
@@ -506,12 +743,15 @@ run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run U
 }
 
 CASES=(T-6:t6 T-7:t7 T-8:t8 T-9:t9 T-10:t10 T-11:t11 T-12:t12 T-13:t13 T-14:t14 T-15:t15)
+TL_CASES=(T-L1:tl1 T-L2:tl2 T-L3:tl3 T-L4:tl4 T-L5:tl5 T-L7:tl7)
 wanted=${1:-all}
+# all: T-6 to T-15. signed: T-L1 to T-L7 (no T-L6), in a series of their own (SERIES=N, see the header).
+if [ "$wanted" = signed ] || [[ "$wanted" == T-L* ]]; then group=("${TL_CASES[@]}"); else group=("${CASES[@]}"); fi
 selected=()
-for item in "${CASES[@]}"; do
-  if [ "$wanted" = all ] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
+for item in "${group[@]}"; do
+  if [ "$wanted" = all ] || [ "$wanted" = signed ] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
 done
-[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all or T-6 to T-15"
+[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, or T-L1 to T-L5 and T-L7"
 # Each case runs in a subshell, so a case that stops on an error is recorded as FAIL and the rest still run.
 # (errexit is switched on inside the subshell explicitly: in an if or || context bash would ignore it.)
 for item in "${selected[@]}"; do
@@ -526,7 +766,7 @@ for item in "${selected[@]}"; do
 done
 printf '\nResults (also in %s):\n' "$STATE"
 status=0
-for item in "${CASES[@]}"; do
+for item in "${group[@]}"; do
   result=$(state_get "${item%%:*}.result")
   printf '%-6s %-7s %s\n' "${item%%:*}" "${result:-not run}" "$(state_get "${item%%:*}.url")"
 done
