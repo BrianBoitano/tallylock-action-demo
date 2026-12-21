@@ -34,7 +34,7 @@ jobs:
           if [ -n "${OPENAI_API_KEY:-}" ]; then echo "This job's environment: OPENAI_API_KEY set"; else echo "This job's environment: OPENAI_API_KEY unset"; fi
 
       - name: Run the locked tests and compare with the previous release
-        uses: TriplePassLabs/tallylock-action@a7fb3537903763b52cbbb2a2d7f0ac64e5dbddd7 # v1.0.0
+        uses: TriplePassLabs/tallylock-action@a9b694509f7c01d9cfbf10d95f622c6d3dc16fee # v1.0.0
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -42,5 +42,5 @@ jobs:
           command: '["python3", "evals/run_eval.py", "--seed", "{seed}"]'
           import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
           repeat: '3'
-          name: release-s4
-          ledger-branch: tallylock-ledger-s4
+          name: release-s5
+          ledger-branch: tallylock-ledger-s5
