@@ -19,8 +19,9 @@
 #   SERIES=4 bash scenario/run.sh signed    (T-L1, T-L2, T-L3, T-L4, T-L5, T-L7, in that order)
 #   SERIES=4 bash scenario/run.sh T-L4
 # The signed-label cases need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later, set
-# sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock 0.2.0b3 for the
-# reader's check only from that commit's hash-pinned requirements/sign/tallylock-0.2.0b3.txt (pip and venv needed).
+# sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock TL_VERSION (default
+# 0.2.0b3) for the reader's check only from that commit's hash-pinned requirements/sign/tallylock-TL_VERSION.txt
+# (pip and venv needed).
 # Each case pushes one change at a time, waits for its workflow run, checks the run, the gate report, the store
 # branch and the release, and prints PASS or FAIL with the run URL. State (run IDs, what was pushed, results)
 # is kept in $WORK/state.json, so a case whose tag was already pushed re-checks its recorded run instead of
@@ -497,17 +498,18 @@ t15() {
 # is the owner's. These cases use tags vS.10.0 to vS.11.2 (S is the series, 0 without one), which T-6 to T-15
 # never use, and they need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later.
 tl_tag() { tg "$1"; }
-TL_SIGN_FILE=requirements/sign/tallylock-0.2.0b3.txt
+TL_VERSION=${TL_VERSION:-0.2.0b3}
+TL_SIGN_FILE=requirements/sign/tallylock-$TL_VERSION.txt
 tl() { "$WORK/tl-venv/bin/tallylock" "$@"; }
-tl_install() { # TallyLock 0.2.0b3 with the sign extra, installed only from the action's hash-pinned sign file
-  if [ -x "$WORK/tl-venv/bin/tallylock" ] && [ "$(tl --version)" = 0.2.0b3 ]; then return 0; fi
+tl_install() { # TallyLock $TL_VERSION with the sign extra, installed only from the action's hash-pinned sign file
+  if [ -x "$WORK/tl-venv/bin/tallylock" ] && [ "$(tl --version)" = "$TL_VERSION" ]; then return 0; fi
   gh api "repos/TriplePassLabs/tallylock-action/contents/$TL_SIGN_FILE?ref=$ACTION_SHA" \
     -H "Accept: application/vnd.github.raw" > "$WORK/tl-sign.txt"
   rm -rf "$WORK/tl-venv"
   python3 -m venv "$WORK/tl-venv"
   "$WORK/tl-venv/bin/python" -m pip install -q --disable-pip-version-check --require-hashes --only-binary :all: \
     --no-deps -r "$WORK/tl-sign.txt"
-  [ "$(tl --version)" = 0.2.0b3 ] || die "the hashed install did not give tallylock 0.2.0b3"
+  [ "$(tl --version)" = "$TL_VERSION" ] || die "the hashed install did not give tallylock $TL_VERSION"
 }
 sign_config() { # on | drop-id-token | restore-id-token: edit release.yml, then commit and push when it changed
   python3 - "$WORK/repo/.github/workflows/release.yml" "$1" <<'PY'
