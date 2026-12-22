@@ -25,9 +25,29 @@ The workflows pin the action to `ACTION_SHA` until `scenario/run.sh` writes the 
 
 `scenario/setup.sh` turns on the repository settings the release check relies on: immutable releases, a read-only default token, a tag ruleset on `v*` and `beta/v*`, a branch ruleset on `tallylock-ledger`, and an environment `release` that only these tags can deploy to.
 
-`scenario/run.sh` then runs the live tests T-6 to T-15 one at a time: it pushes a change or a tag, waits for the workflow run, and checks the run, the gate report, the ledger store branch and the release. Each case prints PASS or FAIL with its run URL. See the comments at the top of each script for what they need.
+`scenario/run.sh all` then runs the live tests T-6 to T-15 one at a time: it pushes a change or a tag, waits for the workflow run, and checks the run, the gate report, the ledger store branch and the release. Each case prints PASS or FAIL with its run URL. See the comments at the top of each script for what they need.
 
 The workflows name the gates and the ledger store branch literally. Repository variables and secrets are not passed to fork pull request runs, so nothing the check needs comes from them; only `TALLYLOCK_ON_EARLIER_BLOCKED`, used by tag pushes in T-14, is a variable. Tags are protected and immutable releases keep their assets, so the suite cannot run twice on the same tags. `SERIES=N` runs it again on new tags (`v0.1.0` becomes `vN.1.0`), with gates named `release-sN` and `beta-sN`, the store branch `tallylock-ledger-sN` and its own state, so the first case is again a first adoption. The first case writes those names into the workflows, with the action commit.
+
+### Pull requests
+
+`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P13 of tallylock-action v2, and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. They leave `main` alone: T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch.
+
+| Case | What it shows |
+|---|---|
+| T-P1 | A push to the base branch records a baseline |
+| T-P2 | No clear change |
+| T-P3 | Worse, with the broken cases named |
+| T-P4 | The next commit updates the same comment and counts the blocked answer (goes on with T-P3) |
+| T-P5 | A re-run after red passes, and the red answer stays as a line |
+| T-P6 | Better, against a base branch on which six cases fail |
+| T-P7 | Not enough runs |
+| T-P8 | A plain score: worse, then no clear change |
+| T-P9 | A fork pull request: the text is in the job summary, not in a comment |
+| T-P10 | A plan planted on the store branch by hand is not used (needs T-P2) |
+| T-P11 | Hostile case names: GitHub renders no mention, link or image |
+| T-P12 | Artifacts of the same name from several attempts of one run (goes on with T-P5) |
+| T-P13 | A required check after the base branch changes: an old green check does not allow the merge (needs T-P6) |
 
 ## License
 

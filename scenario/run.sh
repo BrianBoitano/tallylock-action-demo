@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Live scenario T-6 to T-15 of the TallyLock release check (spec 9.3) on the demo repository, and T-L1 to T-L7
-# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5).
+# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P13 of pull requests (TallyLock 0.3,
+# Part 3, tallylock-action v2).
 #
 # Needs gh, git and python3, and in the environment:
 #   GH_TOKEN    a token with admin rights on the demo repository, the workflow scope and the right to fork it.
@@ -18,6 +19,8 @@
 #   bash scenario/run.sh T-9
 #   SERIES=4 bash scenario/run.sh signed    (T-L1, T-L2, T-L3, T-L4, T-L5, T-L7, in that order)
 #   SERIES=4 bash scenario/run.sh T-L4
+#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P13, in that order)
+#   SERIES=6 bash scenario/run.sh T-P3      (one case; each needs T-P1 first, and T-P4, T-P10, T-P12 and T-P13 say what else)
 # The signed-label cases need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later, set
 # sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock TL_VERSION (default
 # 0.2.0b3) for the reader's check only from that commit's hash-pinned requirements/sign/tallylock-TL_VERSION.txt
@@ -724,6 +727,444 @@ tl7() {
   expect "no label: the run never called label sign" not has "$(job_log "$id" check)" "label sign"
   gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
 }
+# Pull requests (tallylock-action v2.0.0, TallyLock 0.3 Part 3): T-P1 to T-P13. They need ACTION_SHA to be a commit of
+# v2.0.0 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
+# of 40 cases (scenario/pulls/) and their lock, $PBASE-weak is the same with six cases that fail, and $PBASE-plain has
+# an eval that prints one number. main is not changed. Each case opens a pull request of its own unless it says which
+# earlier case it goes on with.
+PULLS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pulls
+PBASE=pulls${SERIES:+-s$SERIES}
+PGATE=pulls${SERIES:+-s$SERIES}
+SIX='["case-01", "case-02", "case-03", "case-04", "case-05", "case-06"]'
+tp() { "$WORK/tp-venv/bin/tallylock" "$@"; }
+tp_install() { # the newest TallyLock of the action under test, only from its hash-pinned requirements file
+  local file
+  if [ -x "$WORK/tp-venv/bin/tallylock" ]; then return 0; fi
+  file=$(gh api "repos/TriplePassLabs/tallylock-action/contents/requirements?ref=$ACTION_SHA" --jq '.[].name' |
+    grep '^tallylock-' | sort -V | tail -1)
+  [ -n "$file" ] || die "the action at $ACTION_SHA ships no requirements file"
+  gh api "repos/TriplePassLabs/tallylock-action/contents/requirements/$file?ref=$ACTION_SHA" \
+    -H "Accept: application/vnd.github.raw" > "$WORK/tp-requirements.txt"
+  rm -rf "$WORK/tp-venv"
+  python3 -m venv "$WORK/tp-venv"
+  "$WORK/tp-venv/bin/python" -m pip install -q --disable-pip-version-check --require-hashes --only-binary :all: \
+    --no-deps -r "$WORK/tp-requirements.txt"
+}
+model() { # KEY VALUE: change what the demo's "model" gets wrong (VALUE is JSON)
+  python3 - "$WORK/repo/evals/model.json" "$1" "$2" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(json.dumps({**json.loads(path.read_text()), sys.argv[2]: json.loads(sys.argv[3])}) + "\n")
+PY
+}
+p_run() { # WORKFLOW COMMIT EVENT [OTHER] -> newest run for that commit that is not run OTHER, waiting up to 10 minutes
+  local id i
+  for i in $(seq 1 60); do
+    id=$(gh run list -R "$REPO" --workflow "$1" --event "$3" --commit "$2" --limit 20 --json databaseId \
+      --jq "map(select(.databaseId != ${4:-0})) | .[0].databaseId // empty" 2>/dev/null) || id=""
+    [ -n "$id" ] && { echo "$id"; return 0; }
+    sleep 10
+  done
+  die "no $1 run for commit $2 appeared within 10 minutes"
+}
+p_branch() { # BRANCH: create it from HEAD and wait until its push is recorded; sets RUN
+  local sha
+  sha=$(state_get "branches.$1")
+  if [ -z "$sha" ]; then
+    g push -q origin "HEAD:refs/heads/$1"
+    sha=$(g rev-parse HEAD)
+    state_set "branches.$1" "$sha"
+  fi
+  RUN=$(p_run "${2:-tallylock.yml}" "$sha" push)
+  wait_run "$RUN"
+}
+p_base() { # the base branch of the series, made once
+  if [ -n "$(state_get "branches.$PBASE")" ]; then return 0; fi
+  local file
+  tp_install
+  g checkout -q -B "$PBASE" origin/main
+  g rm -rq .github/workflows evals
+  mkdir -p "$WORK/repo/.github/workflows" "$WORK/repo/evals"
+  cp "$PULLS/run_eval.py" "$PULLS/names.json" "$WORK/repo/evals/"
+  printf '{"fail": [], "fail_first_attempt": [], "score": 0.8}\n' > "$WORK/repo/evals/model.json"
+  printf 'results.jsonl\n' >> "$WORK/repo/.gitignore"
+  for file in tallylock plain; do
+    sed -e "s/ACTION_SHA/$ACTION_SHA/; s/SCENARIO_BASE/$PBASE/g; s/SCENARIO_GATE/$PGATE/g; s/SCENARIO_LEDGER/$LEDGER/g" \
+      "$PULLS/$file.yml" > "$WORK/repo/.github/workflows/$file.yml"
+  done
+  # The README's two commands: run the eval once, lock its cases.
+  (cd "$WORK/repo" && python3 evals/run_eval.py && tp lock new --profile cases-jsonl-v1 --cases-from results.jsonl \
+    --name "demo pull request cases" --out evals/lock.json && rm results.jsonl)
+  g add -A
+  g commit -q -m "The pull request scenario: workflow, eval and lock (tallylock-action ${ACTION_SHA:0:12})"
+}
+p_from() { # BRANCH: start a change from the remote's BRANCH
+  g fetch -q origin "refs/heads/$1"
+  g checkout -q -B change FETCH_HEAD
+}
+p_open() { # CASE BASE TITLE: open the case's pull request from HEAD, once; sets PR and HEAD_SHA
+  local branch; branch="$PBASE-$(tr "[:upper:]" "[:lower:]" <<<"$1")"
+  PR=$(state_get "$1.pr")
+  if [ -z "$PR" ]; then
+    g push -q --force origin "HEAD:refs/heads/$branch"
+    PR=$(gh pr create -R "$REPO" --head "$branch" --base "$2" --title "$1: $3" \
+      --body "The live scenario of tallylock-action, case $1. Not to be merged.")
+    PR=${PR##*/}
+    state_set "$1.pr" "$PR"
+    state_set "$1.head" "$(g rev-parse HEAD)"
+  fi
+  HEAD_SHA=$(state_get "$1.head")
+}
+p_answer() { # CASE [WORKFLOW]: wait for the run of the case's pull request; sets RUN and BODY
+  RUN=$(state_get "$1.run")
+  [ -n "$RUN" ] || RUN=$(p_run "${2:-tallylock.yml}" "$HEAD_SHA" pull_request)
+  state_set "$1.run" "$RUN"
+  wait_run "$RUN" "$(gh run view "$RUN" -R "$REPO" --json attempt --jq .attempt)"
+  p_comment
+}
+p_comment() { # [GATE]: the action's comments on $PR; sets COUNT, COMMENT (the ID) and BODY (without its two hidden lines)
+  local file="$WORK/comments-$PR.json"
+  gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq "[.[] | select(.user.login == \"github-actions[bot]\"
+    and (.body | startswith(\"<!-- tallylock-action comment: ${1:-$PGATE} -->\")))]" > "$file"
+  COUNT=$(jget "$file" 'len(d)')
+  COMMENT=$(jget "$file" 'str(d[0]["id"]) if d else ""')
+  BODY=$(jget "$file" 'd[0]["body"].replace("\r", "").split("\n", 2)[2] if d else ""')
+}
+first_line() { printf '%s\n' "${BODY%%$'\n'*}"; }
+says() { eq "$(first_line)" "### TallyLock ($PGATE${2:-}): $1"; }
+p_note() { printf '%s\n' "$1" >> "$WORK/repo/README.md"; g commit -q -am "$1"; }
+p_close() { gh pr close "$PR" -R "$REPO" >/dev/null 2>&1 || true; }
+
+tp1() { # a baseline of the base branch
+  local dir report tree="$WORK/tp1-store" plan
+  p_base
+  p_branch "$PBASE"
+  state_set T-P1.run "$RUN"
+  dir=$(artifact "$RUN" "tallylock-$PGATE")
+  report="$dir/tallylock-$PGATE-gate.json"
+  plan=$(jget "$report" 'd["candidate"]["plan_id"]')
+  state_set T-P1.plan "$plan"
+  expect "the push run succeeded" eq "$(conclusion "$RUN")" success
+  expect "store ran and comment was skipped" eq "$(job_field "$RUN" store conclusion) $(job_field "$RUN" comment conclusion)" "success skipped"
+  expect "the plan was recorded, not compared" eq "$(jget "$report" 'd["verdict"]')" recorded
+  expect "5 runs, the first plan of this branch" eq "$(jget "$report" '[d["candidate"]["completed"], d["action"]["branch_state"]["state"]]')" '[5, "first"]'
+  store_tree "$tree"
+  expect "the store holds the plan with this run's gate report" test -f "$tree/.tallylock/plans/$plan/gates/$RUN-1-$PGATE.json"
+}
+
+tp2() { # no clear change
+  p_from "$PBASE"
+  p_note "A change that breaks nothing (T-P2)."
+  p_open T-P2 "$PBASE" "a change that breaks nothing"
+  p_answer T-P2
+  expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "store was skipped" eq "$(job_field "$RUN" store conclusion)" skipped
+  expect "one comment" eq "$COUNT" 1
+  expect "it says no clear change" says "no clear change, check passed"
+  expect "it names the base branch and its commit" has "$BODY" "merged into \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)."
+  expect "it names the baseline plan" has "$BODY" "baseline plan $(state_get T-P1.plan | cut -c1-8)"
+  expect "it links to the receipt and the run" has "$BODY" "/actions/runs/$RUN/attempts/1#artifacts"
+  p_close
+}
+
+tp3() { # worse
+  p_from "$PBASE"
+  model fail "$SIX"
+  g commit -q -am "Break six cases (T-P3)"
+  p_open T-P3 "$PBASE" "six broken cases"
+  p_answer T-P3
+  expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "the comment job succeeded" eq "$(job_field "$RUN" comment conclusion)" success
+  if [ -z "$(state_get T-P4.head)" ]; then
+    state_set T-P3.comment "$COMMENT"
+    expect "the comment says worse" says "worse, check blocked"
+    expect "it names a broken case" has "$BODY" "- \`case-01\`"
+  fi
+}
+
+tp4() { # the comment is updated (goes on with the pull request of T-P3)
+  PR=$(state_get T-P3.pr)
+  [ -n "$PR" ] || die "run T-P3 first"
+  HEAD_SHA=$(state_get T-P4.head)
+  if [ -z "$HEAD_SHA" ]; then
+    p_from "$PBASE-t-p3"
+    model fail '[]'
+    g commit -q -am "Fix the six cases (T-P4)"
+    g push -q origin "HEAD:refs/heads/$PBASE-t-p3"
+    HEAD_SHA=$(g rev-parse HEAD)
+    state_set T-P4.head "$HEAD_SHA"
+  fi
+  p_answer T-P4
+  expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "still one comment, the same one" eq "$COUNT $COMMENT" "1 $(state_get T-P3.comment)"
+  expect "it now says no clear change" says "no clear change, check passed"
+  expect "it answers for the new commit" has "$BODY" "This answers only for commit ${HEAD_SHA:0:8}"
+  expect "it counts the blocked answer of the earlier commit" has "$BODY" "Earlier commits of this pull request: 1 answer for 1 commit, 1 blocked."
+  p_close
+}
+
+tp5() { # a re-run after red
+  p_from "$PBASE"
+  model fail_first_attempt "$SIX"
+  g commit -q -am "Six cases that fail in the first attempt only (T-P5)"
+  p_open T-P5 "$PBASE" "a re-run after red"
+  p_answer T-P5
+  if [ "$(gh run view "$RUN" -R "$REPO" --json attempt --jq .attempt)" = 1 ]; then
+    expect "the first attempt says worse" says "worse, check blocked"
+    gh run rerun "$RUN" -R "$REPO"
+    sleep 15
+    wait_run "$RUN" 2
+    p_comment
+  fi
+  expect "one comment" eq "$COUNT" 1
+  expect "the second attempt says no clear change" says "no clear change, check passed"
+  expect "the red answer stays as a line" has "$BODY" "- run $RUN, attempt 1: **blocked**"
+}
+
+tp6() { # better
+  if [ -z "$(state_get "branches.$PBASE-weak")" ]; then
+    p_from "$PBASE"
+    model fail "$SIX"
+    g commit -q -am "A base branch on which six cases fail (T-P6)"
+  fi
+  p_branch "$PBASE-weak"
+  expect "the push of the weak base was recorded" eq "$(conclusion "$RUN")" success
+  p_from "$PBASE-weak"
+  model fail '[]'
+  g commit -q -am "Repair the six cases (T-P6)"
+  p_open T-P6 "$PBASE-weak" "six repaired cases"
+  p_answer T-P6
+  expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "the comment says better" says "better, check passed"
+  p_close
+}
+
+tp7() { # not enough runs
+  if [ -z "$(state_get T-P7.run)" ]; then
+    trap 'gh variable delete TALLYLOCK_MIN_DETECTABLE -R "$REPO" >/dev/null 2>&1 || true' EXIT
+    gh variable set TALLYLOCK_MIN_DETECTABLE --body 0.01 -R "$REPO"
+  fi
+  p_from "$PBASE"
+  p_note "A change that breaks nothing (T-P7)."
+  p_open T-P7 "$PBASE" "a loss of 1% must not be missed"
+  p_answer T-P7
+  expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "the comment says not enough runs" says "not enough runs, check blocked"
+  expect "it prints the option that is not the default" has "$BODY" "\`min-detectable: 0.01\`"
+  p_close
+}
+
+tp8() { # plain scores: worse, then no clear change
+  if [ -z "$(state_get "branches.$PBASE-plain")" ]; then
+    p_from "$PBASE"
+    p_note "The base branch of the plain score (T-P8)."
+  fi
+  p_branch "$PBASE-plain" plain.yml
+  expect "the plain score was recorded" eq "$(conclusion "$RUN")" success
+  p_from "$PBASE-plain"
+  model score 0.7
+  g commit -q -am "A lower score (T-P8)"
+  p_open T-P8 "$PBASE-plain" "a lower plain score"
+  p_answer T-P8 plain.yml
+  p_comment "$PGATE-plain"
+  if [ -z "$(state_get T-P8.second)" ]; then
+    expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
+    expect "the comment says worse" says "worse, check blocked" -plain
+    p_from "$PBASE-t-p8"
+    model score 0.8
+    g commit -q -am "The score as it was (T-P8)"
+    g push -q origin "HEAD:refs/heads/$PBASE-t-p8"
+    state_set T-P8.second "$(g rev-parse HEAD)"
+  fi
+  RUN=$(p_run plain.yml "$(state_get T-P8.second)" pull_request)
+  wait_run "$RUN"
+  p_comment "$PGATE-plain"
+  expect "the next commit passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "the same comment says no clear change" eq "$COUNT $(first_line)" "1 ### TallyLock ($PGATE-plain): no clear change, check passed"
+  p_close
+}
+
+tp9() { # a fork pull request
+  local login fork tip_before
+  login=$(gh api user --jq .login)
+  fork="$login/${REPO#*/}"
+  gh api "repos/$fork" --silent 2>/dev/null || gh repo fork "$REPO" --clone=false --default-branch-only
+  for _ in $(seq 1 30); do gh api "repos/$fork" --silent 2>/dev/null && break; sleep 10; done
+  tip_before=$(store_tip)
+  PR=$(state_get T-P9.pr)
+  if [ -z "$PR" ]; then
+    p_from "$PBASE"
+    model fail "$SIX"
+    g commit -q -am "Six broken cases from a fork (T-P9)"
+    g push -q --force "https://github.com/$fork.git" "HEAD:refs/heads/$PBASE-t-p9"
+    PR=$(gh pr create -R "$REPO" --head "$login:$PBASE-t-p9" --base "$PBASE" --title "T-P9: a fork pull request" \
+      --body "The live scenario of tallylock-action, case T-P9, from a fork. Not to be merged.")
+    PR=${PR##*/}
+    state_set T-P9.pr "$PR"
+    state_set T-P9.head "$(g rev-parse HEAD)"
+  fi
+  HEAD_SHA=$(state_get T-P9.head)
+  p_answer T-P9
+  expect "the check ran without a secret and failed, because six cases broke" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "the comment job succeeded" eq "$(job_field "$RUN" comment conclusion)" success
+  expect "it wrote no comment" eq "$COUNT" 0
+  expect "its outputs say blocked, without a comment" has "$(job_log "$RUN" comment)" "The comment job says verdict=blocked url=."
+  expect "store was skipped and nothing was stored" eq "$(job_field "$RUN" store conclusion) $(store_tip)" "skipped $tip_before"
+  printf '        read the text by eye in the job summary: %s\n' "$(url_of "$RUN")"
+  p_close
+}
+
+tp10() { # a plan planted on the store branch by hand
+  local base real fake run tree="$WORK/tp10-store" made="$WORK/tp10-plan"
+  base=$(state_get "branches.$PBASE")
+  real=$(state_get T-P1.plan)
+  run=$(state_get T-P2.run)
+  [ -n "$real" ] && [ -n "$run" ] || die "run T-P1 and T-P2 first"
+  if [ -z "$(state_get T-P10.plan)" ]; then
+    # What somebody who can push a branch would plant: the base commit's own eval with six failing cases, and a gate
+    # report that says a push to the base branch made it. The run it names exists, but it was a pull request.
+    tp_install
+    rm -rf "$made" "$tree"
+    git clone -q "$WORK/repo" "$made"
+    git -C "$made" checkout -q --detach "$base"
+    (cd "$made" && DEMO_FAIL=$SIX tp run --lock evals/lock.json --import cases-jsonl-v1:results.jsonl --repeat 5 --no-tsa \
+      --no-anchor -- python3 evals/run_eval.py --seed '{seed}' >/dev/null)
+    fake=$(ls "$made/.tallylock/plans")
+    g fetch -q origin "refs/heads/$LEDGER"
+    g worktree add -q --detach "$tree" FETCH_HEAD
+    tp merge-ledger --from "$made" --into "$tree" --redact >/dev/null
+    python3 - "$tree/.tallylock/plans" "$real" "$fake" "$run" "$PGATE" <<'PY'
+import json, sys
+from pathlib import Path
+plans, real, fake, run, gate = Path(sys.argv[1]), *sys.argv[2:]
+report = json.loads(next((plans/real/"gates").glob(f"*-{gate}.json")).read_text())
+report["candidate"]["plan_id"], report["context"]["run_id"] = fake, run
+(plans/fake/"gates").mkdir(exist_ok=True)
+(plans/fake/"gates"/f"{run}-1-{gate}.json").write_text(json.dumps(report))
+PY
+    git -C "$tree" add -A
+    git -C "$tree" commit -q -m "A plan planted by hand (T-P10)"
+    git -C "$tree" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -q origin "HEAD:refs/heads/$LEDGER"
+    g worktree remove --force "$tree"
+    state_set T-P10.plan "$fake"
+  fi
+  p_from "$PBASE"
+  model fail "$SIX"
+  g commit -q -am "Break the six cases the planted plan also breaks (T-P10)"
+  p_open T-P10 "$PBASE" "a planted baseline"
+  p_answer T-P10
+  expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "the comment says worse, not no clear change" says "worse, check blocked"
+  expect "it was compared with the real plan" has "$BODY" "baseline plan ${real:0:8}"
+  expect "the planted plan is not named" hasnt "$BODY" "$(state_get T-P10.plan | cut -c1-8)"
+  p_close
+}
+
+tp11() { # hostile case names
+  local html
+  p_from "$PBASE"
+  model fail "$(python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))[30:]))' "$PULLS/names.json")"
+  g commit -q -am "Break the cases with hostile names (T-P11)"
+  p_open T-P11 "$PBASE" "hostile case names"
+  p_answer T-P11
+  expect "the comment says worse" says "worse, check blocked"
+  html=$(gh api -H "Accept: application/vnd.github.html+json" "repos/$REPO/issues/comments/$COMMENT" --jq .body_html)
+  expect "ten broken cases are listed" eq "$(grep -c '^- `' <<<"$BODY")" 10
+  expect "GitHub renders no mention" hasnt "$html" "user-mention"
+  expect "and no team mention" hasnt "$html" "team-mention"
+  expect "and no image" hasnt "$html" "<img"
+  expect "and no link to evil.example" hasnt "$html" 'href="https://evil.example'
+  expect "and no link to issue 1" hasnt "$html" "issue-link"
+  expect "the names are shown as code" has "$html" "&lt;img src=x onerror=alert(1)&gt;</code>"
+  p_close
+}
+
+tp12() { # artifacts of the same name from several attempts of one run (goes on with the run of T-P5)
+  local list="$WORK/tp12-artifacts.json" job
+  RUN=$(state_get T-P5.run)
+  PR=$(state_get T-P5.pr)
+  [ -n "$RUN" ] || die "run T-P5 first"
+  state_set T-P12.run "$RUN"
+  p_comment
+  gh api "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" \
+    --jq "[.artifacts[] | select(.name == \"tallylock-$PGATE\") | {id, created_at}] | sort_by(.created_at)" > "$list"
+  printf '        artifacts named tallylock-%s after two attempts: %s\n' "$PGATE" "$(jget "$list" 'len(d)')"
+  if [ "$(gh run view "$RUN" -R "$REPO" --json attempt --jq .attempt)" = 2 ]; then
+    expect "attempt 2 read its own receipt, not that of attempt 1" hasnt "$BODY" "The receipt is from attempt"
+    # Run only the comment job again: its attempt 3 has no check of its own, so the receipt is the one of attempt 2.
+    job=$(job_field "$RUN" comment databaseId)
+    gh run rerun --job "$job" -R "$REPO"
+    sleep 15
+    wait_run "$RUN" 3
+    p_comment
+  fi
+  expect "attempt 3, the comment job alone, read the receipt of attempt 2" has "$BODY" "The receipt is from attempt 2 of this run."
+  expect "and gave the same answer" says "no clear change, check passed"
+  expect "still one comment, with both earlier answers" eq "$COUNT $(grep -c "^- run $RUN, attempt [12]: " <<<"$BODY")" "1 2"
+  p_close
+}
+
+merge_state() { # what GitHub says about merging $PR, once it has worked it out
+  local state i
+  for i in $(seq 1 30); do
+    state=$(gh pr view "$PR" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
+    [ "$state" = UNKNOWN ] || break
+    sleep 2
+  done
+  echo "$state"
+}
+tp13() { # a required check after the base branch changes
+  local first second third name="tallylock required check $PBASE" id
+  [ -n "$(state_get "branches.$PBASE-weak")" ] || die "run T-P6 first"
+  id=$(gh api "repos/$REPO/rulesets" --jq ".[] | select(.name == \"$name\") | .id")
+  [ -n "$id" ] || id=$(printf '{"name": "%s", "target": "branch", "enforcement": "active",
+    "conditions": {"ref_name": {"include": ["refs/heads/%s"], "exclude": []}},
+    "rules": [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false,
+      "required_status_checks": [{"context": "check"}]}}]}' "$name" "$PBASE" |
+    gh api -X POST "repos/$REPO/rulesets" --input - --jq .id)
+  # shellcheck disable=SC2064 # the ID of now
+  trap "gh api -X DELETE 'repos/$REPO/rulesets/$id' --silent >/dev/null 2>&1 || true" EXIT
+  # Against the weak base this change is fine. Against $PBASE it brings the six failing cases along.
+  p_from "$PBASE-weak"
+  p_note "A change that breaks nothing on the weak base (T-P13)."
+  p_open T-P13 "$PBASE-weak" "a base change after green"
+  first=$(state_get T-P13.first)
+  if [ -z "$first" ]; then
+    first=$(p_run tallylock.yml "$HEAD_SHA" pull_request)
+    wait_run "$first"
+    state_set T-P13.first "$first"
+    p_comment
+    expect "green on the weak base" says "no clear change, check passed"
+    gh pr edit "$PR" -R "$REPO" --base "$PBASE" >/dev/null
+    state_set T-P13.right_after "$(merge_state)"
+  fi
+  expect "right after the base change GitHub does not allow the merge" eq "$(state_get T-P13.right_after)" BLOCKED
+  second=$(state_get T-P13.run)
+  [ -n "$second" ] || second=$(p_run tallylock.yml "$HEAD_SHA" pull_request "$first")
+  state_set T-P13.run "$second"
+  wait_run "$second"
+  p_comment
+  expect "the base change ran the check again, and it failed" eq "$(job_field "$second" check conclusion)" failure
+  expect "the comment says worse" says "worse, check blocked"
+  expect "it names the new base branch" has "$BODY" "merged into \`$PBASE\`"
+  expect "the green run of the same commit still exists" eq "$(conclusion "$first")" success
+  expect "GitHub still does not allow the merge" eq "$(merge_state)" BLOCKED
+  expect "an administrator's merge is refused" not gh api -X PUT "repos/$REPO/pulls/$PR/merge" --silent
+  # A new title sends the same event. The check must run, not be skipped: GitHub counts a skipped job as a success.
+  third=$(state_get T-P13.third)
+  if [ -z "$third" ]; then
+    gh pr edit "$PR" -R "$REPO" --title "T-P13: a base change after green, with a new title" >/dev/null
+    sleep 15
+    third=$(p_run tallylock.yml "$HEAD_SHA" pull_request "$second")
+    [ "$third" != "$first" ] || { sleep 60; third=$(p_run tallylock.yml "$HEAD_SHA" pull_request "$second"); }
+    state_set T-P13.third "$third"
+  fi
+  wait_run "$third"
+  expect "a new title runs the check again, and it stays red" eq "$([ "$third" != "$first" ] && job_field "$third" check conclusion)" failure
+  p_close
+}
+
 run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run URL
   local tcase=$1 fn=$2 id url
   if [ "$(state_get "$tcase.result")" = PASS ] && [ "${FORCE:-0}" != 1 ]; then
@@ -746,14 +1187,19 @@ run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run U
 
 CASES=(T-6:t6 T-7:t7 T-8:t8 T-9:t9 T-10:t10 T-11:t11 T-12:t12 T-13:t13 T-14:t14 T-15:t15)
 TL_CASES=(T-L1:tl1 T-L2:tl2 T-L3:tl3 T-L4:tl4 T-L5:tl5 T-L7:tl7)
+P_CASES=(T-P1:tp1 T-P2:tp2 T-P3:tp3 T-P4:tp4 T-P5:tp5 T-P6:tp6 T-P7:tp7 T-P8:tp8 T-P9:tp9 T-P10:tp10 T-P11:tp11 T-P12:tp12
+  T-P13:tp13)
 wanted=${1:-all}
 # all: T-6 to T-15. signed: T-L1 to T-L7 (no T-L6), in a series of their own (SERIES=N, see the header).
-if [ "$wanted" = signed ] || [[ "$wanted" == T-L* ]]; then group=("${TL_CASES[@]}"); else group=("${CASES[@]}"); fi
+# pulls: T-P1 to T-P13, in a series of their own too.
+if [ "$wanted" = signed ] || [[ "$wanted" == T-L* ]]; then group=("${TL_CASES[@]}");
+elif [ "$wanted" = pulls ] || [[ "$wanted" == T-P* ]]; then group=("${P_CASES[@]}")
+else group=("${CASES[@]}"); fi
 selected=()
 for item in "${group[@]}"; do
-  if [ "$wanted" = all ] || [ "$wanted" = signed ] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
+  if [[ " all signed pulls " == *" $wanted "* ]] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
 done
-[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, or T-L1 to T-L5 and T-L7"
+[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P13"
 # Each case runs in a subshell, so a case that stops on an error is recorded as FAIL and the rest still run.
 # (errexit is switched on inside the subshell explicitly: in an if or || context bash would ignore it.)
 for item in "${selected[@]}"; do
