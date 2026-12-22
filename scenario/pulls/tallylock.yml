@@ -8,9 +8,9 @@ name: Pull requests
 
 on:
   push:
-    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice]
+    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice, SCENARIO_BASE-again]
   pull_request:
-    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice]
+    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice, SCENARIO_BASE-again]
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 

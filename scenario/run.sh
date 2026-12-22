@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live scenario T-6 to T-15 of the TallyLock release check (spec 9.3) on the demo repository, and T-L1 to T-L7
-# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P16 of pull requests (TallyLock 0.3,
+# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P17 of pull requests (TallyLock 0.3,
 # Part 3, tallylock-action v2).
 #
 # Needs gh, git and python3, and in the environment:
@@ -19,7 +19,7 @@
 #   bash scenario/run.sh T-9
 #   SERIES=4 bash scenario/run.sh signed    (T-L1, T-L2, T-L3, T-L4, T-L5, T-L7, in that order)
 #   SERIES=4 bash scenario/run.sh T-L4
-#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P16, in that order)
+#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P17, in that order)
 #   SERIES=6 bash scenario/run.sh T-P3      (one case; each needs T-P1 first, and T-P4, T-P12 and T-P13 say what else)
 # The signed-label cases need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later, set
 # sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock for the reader's check
@@ -737,7 +737,7 @@ tl7() {
   expect "no label: the run never called label sign" not has "$(job_log "$id" check)" "label sign"
   gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
 }
-# Pull requests (tallylock-action v2.0.0, TallyLock 0.3 Part 3): T-P1 to T-P16. They need ACTION_SHA to be a commit of
+# Pull requests (tallylock-action v2.0.0, TallyLock 0.3 Part 3): T-P1 to T-P17. They need ACTION_SHA to be a commit of
 # v2.0.0 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
 # of 40 cases (scenario/pulls/) and their lock, $PBASE-weak is the same with six cases that fail, $PBASE-gone loses its
 # baseline, and $PBASE-plain has an eval that prints one number. Only T-P15 changes main, because GitHub runs a schedule
@@ -1015,7 +1015,9 @@ tp8() { # plain scores: worse, then no clear change
   wait_run "$RUN"
   p_comment "$PGATE-plain"
   expect "the next commit passed" eq "$(job_field "$RUN" check conclusion)" success
-  expect "the same comment says no clear change" eq "$COUNT $(first_line)" "1 ### TallyLock ($PGATE-plain): no clear change, check passed"
+  expect "still one comment" eq "$COUNT" 1
+  expect "it says no clear change, and what the first run of this branch is worth" says \
+    "no clear change, against a baseline that could not be compared itself at $(state_get "branches.$PBASE-plain" | cut -c1-8), check passed" -plain
   p_close
 }
 
@@ -1265,7 +1267,8 @@ tp14() { # no baseline is left, then a new one
     p_comment
   fi
   expect "with a new baseline the same check passes" eq "$(job_field "$RUN" check conclusion)" success
-  expect "the comment says no clear change" says "no clear change, check passed"
+  expect "the comment says no clear change, and what the new baseline is worth" says \
+    "no clear change, against a baseline started by hand that could not be compared itself at $(state_get "branches.$PBASE-gone" | cut -c1-8), check passed"
   expect "it was compared with the new run" eq "$(p_baseline_run)" "$(state_get T-P14.refresh)"
   expect "the red answer stays as a line" has "$BODY" "- run $RUN, attempt 1: **blocked**"
   p_close
@@ -1349,6 +1352,51 @@ tp16() { # the run of the base branch is run again
   p_answer T-P16
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "the comment says which attempt it used and who started it" has "$BODY" "The baseline is from run $(state_get T-P16.push)$words."
+  [ "$words" = ", started by a push" ] || expect "and so does the first line" says \
+    "no clear change, against a baseline started by hand that could not be compared itself at $(state_get "branches.$PBASE-twice" | cut -c1-8), check passed"
+  p_close
+}
+tp17() { # the newest run of the base branch is run again with a weak draw
+  local list="$WORK/tp17-artifacts.json" first second dir
+  if [ -z "$(state_get "branches.$PBASE-again")" ]; then
+    p_from "$PBASE"
+    p_note "A base branch with a good run (T-P17)."
+  fi
+  p_branch "$PBASE-again"
+  first=$RUN
+  if [ -z "$(state_get T-P17.second)" ]; then
+    p_from "$PBASE-again"
+    model fail_second_attempt "$SIX"
+    g commit -q -am "The next commit: six cases fail when its run is run again (T-P17)"
+    g push -q origin "HEAD:refs/heads/$PBASE-again"
+    state_set T-P17.second "$(g rev-parse HEAD)"
+  fi
+  second=$(p_run tallylock.yml "$(state_get T-P17.second)" push)
+  if [ "$(gh run view "$second" -R "$REPO" --json attempt --jq .attempt)" = 1 ]; then
+    wait_run "$second"
+    dir=$(artifact "$second" "tallylock-$PGATE")
+    expect "the next push is fine" eq "$(jget "$dir/tallylock-$PGATE-gate.json" 'd["action"]["branch_state"]["state"]')" fine
+    gh run rerun "$second" -R "$REPO"
+    sleep 15
+  fi
+  wait_run "$second" 2
+  gh api "repos/$REPO/actions/runs/$second/artifacts?per_page=100" --jq "[.artifacts[] | select(.name == \"tallylock-$PGATE\") | .id]" > "$list"
+  printf '        artifacts named tallylock-%s after two attempts: %s\n' "$PGATE" "$(jget "$list" 'len(d)')"
+  p_from "$PBASE-again"
+  model fail "$SIX"
+  g commit -q -am "Break the same six cases (T-P17)"
+  p_open T-P17 "$PBASE-again" "the same six cases break"
+  p_answer T-P17
+  expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
+  if [ "$(jget "$list" 'len(d)')" = 1 ]; then
+    expect "it was compared with the older push" eq "$(p_baseline_run)" "$first"
+    expect "the comment says worse" says "worse, baseline 1 commit older than the base, check blocked"
+    expect "it says which run was passed over" has "$BODY" \
+      "A newer baseline was passed over: run $second, attempt 2, at $(state_get T-P17.second | cut -c1-8). It was started by hand and had itself got worse."
+  else
+    expect "GitHub still lists attempt 1, so it was compared with that" eq "$(p_baseline_run)" "$second"
+    expect "the comment says worse" says "worse, check blocked"
+  fi
   p_close
 }
 
@@ -1375,10 +1423,10 @@ run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run U
 CASES=(T-6:t6 T-7:t7 T-8:t8 T-9:t9 T-10:t10 T-11:t11 T-12:t12 T-13:t13 T-14:t14 T-15:t15)
 TL_CASES=(T-L1:tl1 T-L2:tl2 T-L3:tl3 T-L4:tl4 T-L5:tl5 T-L7:tl7)
 P_CASES=(T-P1:tp1 T-P2:tp2 T-P3:tp3 T-P4:tp4 T-P5:tp5 T-P6:tp6 T-P7:tp7 T-P8:tp8 T-P9:tp9 T-P10:tp10 T-P11:tp11 T-P12:tp12
-  T-P13:tp13 T-P14:tp14 T-P15:tp15 T-P16:tp16)
+  T-P13:tp13 T-P14:tp14 T-P15:tp15 T-P16:tp16 T-P17:tp17)
 wanted=${1:-all}
 # all: T-6 to T-15. signed: T-L1 to T-L7 (no T-L6), in a series of their own (SERIES=N, see the header).
-# pulls: T-P1 to T-P16, in a series of their own too.
+# pulls: T-P1 to T-P17, in a series of their own too.
 if [ "$wanted" = signed ] || [[ "$wanted" == T-L* ]]; then group=("${TL_CASES[@]}");
 elif [ "$wanted" = pulls ] || [[ "$wanted" == T-P* ]]; then group=("${P_CASES[@]}")
 else group=("${CASES[@]}"); fi
@@ -1386,7 +1434,7 @@ selected=()
 for item in "${group[@]}"; do
   if [[ " all signed pulls " == *" $wanted "* ]] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
 done
-[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P16"
+[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P17"
 # Each case runs in a subshell, so a case that stops on an error is recorded as FAIL and the rest still run.
 # (errexit is switched on inside the subshell explicitly: in an if or || context bash would ignore it.)
 for item in "${selected[@]}"; do

@@ -1,8 +1,9 @@
-"""A small deterministic eval for the pull request scenario (T-P1 to T-P16). No network and no API calls.
+"""A small deterministic eval for the pull request scenario (T-P1 to T-P17). No network and no API calls.
 
 names.json beside it holds the case names, some of them hostile. model.json says what the "model" gets wrong:
   fail                cases that fail in every run
   fail_first_attempt  cases that fail only in the first attempt of a workflow run, as a flaky model does
+  fail_second_attempt cases that fail only in the second attempt, when there are any (T-P17)
   score               the score that --plain prints, plus a little noise that depends on the seed
 DEMO_FAIL, a JSON list of case names, takes the place of fail (T-P10). It writes results.jsonl, one line a case.
 """
@@ -27,6 +28,8 @@ def main():
     failing = set(json.loads(os.environ["DEMO_FAIL"]) if "DEMO_FAIL" in os.environ else model["fail"])
     if attempt == "1":
         failing |= set(model["fail_first_attempt"])
+    if attempt == "2":
+        failing |= set(model.get("fail_second_attempt", []))
     names = json.loads((HERE/"names.json").read_text(encoding="utf-8"))
     run = f"run {os.environ.get('GITHUB_RUN_ID', 'local')}.{attempt} seed {args.seed}"
     lines = [json.dumps({"case": name, "pass": name not in failing, "run": run}) for name in names]
