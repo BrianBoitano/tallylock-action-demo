@@ -31,7 +31,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 
 ### Pull requests
 
-`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P13 of tallylock-action v2, and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. They leave `main` alone: T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch.
+`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P15 of tallylock-action v2, and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Two cases touch something else for a while and put it back: T-P10 pushes to the store branch, and T-P15 puts a workflow on `main`, because GitHub runs a schedule only there. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
 
 | Case | What it shows |
 |---|---|
@@ -44,10 +44,12 @@ The workflows name the gates and the ledger store branch literally. Repository v
 | T-P7 | Not enough runs |
 | T-P8 | A plain score: worse, then no clear change |
 | T-P9 | A fork pull request: the text is in the job summary, not in a comment |
-| T-P10 | A plan planted on the store branch by hand is not used (needs T-P2) |
+| T-P10 | Pushes to the store branch change nothing: a weak plan, planted runs, a run that never existed and a merge that hides the history |
 | T-P11 | Hostile case names: GitHub renders no mention, link or image |
 | T-P12 | Artifacts of the same name from several attempts of one run (goes on with T-P5) |
 | T-P13 | A required check after the base branch changes: an old green check does not allow the merge (needs T-P6) |
+| T-P14 | No baseline is left: the check blocks and says what to do, and passes after a new run of the base branch |
+| T-P15 | A baseline from a scheduled run |
 
 ## License
 

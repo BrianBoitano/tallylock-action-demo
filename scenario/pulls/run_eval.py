@@ -1,10 +1,10 @@
-"""A small deterministic eval for the pull request scenario (T-P1 to T-P13). No network and no API calls.
+"""A small deterministic eval for the pull request scenario (T-P1 to T-P15). No network and no API calls.
 
-evals/names.json holds the case names, some of them hostile. evals/model.json says what the "model" gets wrong:
+names.json beside it holds the case names, some of them hostile. model.json says what the "model" gets wrong:
   fail                cases that fail in every run
   fail_first_attempt  cases that fail only in the first attempt of a workflow run, as a flaky model does
   score               the score that --plain prints, plus a little noise that depends on the seed
-DEMO_FAIL, a JSON list of case names, makes more cases fail (T-P10). It writes results.jsonl, one line a case.
+DEMO_FAIL, a JSON list of case names, takes the place of fail (T-P10). It writes results.jsonl, one line a case.
 """
 import argparse
 import json
@@ -24,7 +24,7 @@ def main():
         print(f"tallylock: score={model['score'] + args.seed % 3 * 0.002:.3f}")
         return
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
-    failing = {*model["fail"], *json.loads(os.environ.get("DEMO_FAIL", "[]"))}
+    failing = set(json.loads(os.environ["DEMO_FAIL"]) if "DEMO_FAIL" in os.environ else model["fail"])
     if attempt == "1":
         failing |= set(model["fail_first_attempt"])
     names = json.loads((HERE/"names.json").read_text(encoding="utf-8"))

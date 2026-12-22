@@ -1,9 +1,9 @@
 name: Pull requests, a plain score
 
 # The same for an eval that prints one number and has no lock, for T-P8.
-# scenario/run.sh fills in the action's commit, the branches, the gate name and the store branch as plain text: a fork
-# pull request gets no repository variables. The last step of the comment job prints its outputs, because a job summary
-# cannot be read through the API.
+# scenario/run.sh fills in the action's commit, the branches and the gate name as plain text: a fork pull request gets no
+# repository variables. The last step of the comment job prints its outputs, because a job summary cannot be read
+# through the API.
 
 on:
   push:
@@ -33,26 +33,9 @@ jobs:
         with:
           command: '["python3", "evals/run_eval.py", "--seed", "{seed}", "--plain"]'
           name: SCENARIO_GATE-plain
-          ledger-branch: SCENARIO_LEDGER
           score-direction: higher
           dataset: evals/names.json
           baseline: branch
-
-  store:
-    needs: check
-    if: ${{ !cancelled() && github.event_name == 'push' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    concurrency:
-      group: SCENARIO_LEDGER
-      queue: max
-    permissions:
-      contents: write
-    steps:
-      - uses: TriplePassLabs/tallylock-action/store@ACTION_SHA # v2
-        with:
-          name: SCENARIO_GATE-plain
-          ledger-branch: SCENARIO_LEDGER
 
   comment:
     needs: check
@@ -71,10 +54,10 @@ jobs:
         id: comment
         with:
           name: SCENARIO_GATE-plain
-          ledger-branch: SCENARIO_LEDGER
           score-direction: higher
           dataset: evals/names.json
           baseline: branch
+          check-result: ${{ needs.check.result }}
       - name: Print the outputs
         if: ${{ !cancelled() }}
         env:

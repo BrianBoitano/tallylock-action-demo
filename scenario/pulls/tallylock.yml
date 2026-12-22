@@ -1,16 +1,18 @@
 name: Pull requests
 
-# The pull request workflow of the action's README, for T-P1 to T-P7 and T-P9 to T-P13.
+# The pull request workflow of the action's README, for T-P1 to T-P7 and T-P9 to T-P14. It has no schedule: GitHub runs
+# those on the default branch only, and T-P15 has a workflow of its own for that.
 # scenario/run.sh fills in the action's commit, the branches, the gate name and the store branch as plain text: a fork
 # pull request gets no repository variables. The last step of the comment job prints its outputs, because a job summary
 # cannot be read through the API.
 
 on:
   push:
-    branches: [SCENARIO_BASE, SCENARIO_BASE-weak]
+    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone]
   pull_request:
-    branches: [SCENARIO_BASE, SCENARIO_BASE-weak]
+    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone]
     types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -39,22 +41,6 @@ jobs:
           baseline: branch
           min-detectable: ${{ vars.TALLYLOCK_MIN_DETECTABLE || '0.10' }}
 
-  store:
-    needs: check
-    if: ${{ !cancelled() && github.event_name == 'push' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    concurrency:
-      group: SCENARIO_LEDGER
-      queue: max
-    permissions:
-      contents: write
-    steps:
-      - uses: TriplePassLabs/tallylock-action/store@ACTION_SHA # v2
-        with:
-          name: SCENARIO_GATE
-          ledger-branch: SCENARIO_LEDGER
-
   comment:
     needs: check
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -72,10 +58,10 @@ jobs:
         id: comment
         with:
           name: SCENARIO_GATE
-          ledger-branch: SCENARIO_LEDGER
           lock: evals/lock.json
           baseline: branch
           min-detectable: ${{ vars.TALLYLOCK_MIN_DETECTABLE || '0.10' }}
+          check-result: ${{ needs.check.result }}
       - name: Print the outputs
         if: ${{ !cancelled() }}
         env:
