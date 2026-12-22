@@ -965,12 +965,14 @@ tp6() { # better
 
 tp7() { # not enough runs
   if [ -z "$(state_get T-P7.run)" ]; then
-    trap 'gh variable delete TALLYLOCK_MIN_DETECTABLE -R "$REPO" >/dev/null 2>&1 || true' EXIT
+    trap 'gh variable delete TALLYLOCK_MIN_DETECTABLE -R "$REPO" >/dev/null 2>&1 || true
+          gh variable delete TALLYLOCK_REPEAT -R "$REPO" >/dev/null 2>&1 || true' EXIT
     gh variable set TALLYLOCK_MIN_DETECTABLE --body 0.01 -R "$REPO"
+    gh variable set TALLYLOCK_REPEAT --body 3 -R "$REPO"
   fi
   p_from "$PBASE"
   p_note "A change that breaks nothing (T-P7)."
-  p_open T-P7 "$PBASE" "a loss of 1% must not be missed"
+  p_open T-P7 "$PBASE" "a loss of 1% must not be missed, and only 3 runs"
   p_answer T-P7
   expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
   expect "the comment says not enough runs" says "not enough runs, check blocked"

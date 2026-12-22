@@ -39,6 +39,7 @@ jobs:
           ledger-branch: SCENARIO_LEDGER
           lock: evals/lock.json
           baseline: branch
+          repeat: ${{ vars.TALLYLOCK_REPEAT || '5' }}
           min-detectable: ${{ vars.TALLYLOCK_MIN_DETECTABLE || '0.10' }}
 
   comment:
