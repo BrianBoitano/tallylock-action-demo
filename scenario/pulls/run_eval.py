@@ -1,4 +1,4 @@
-"""A small deterministic eval for the pull request scenario (T-P1 to T-P15). No network and no API calls.
+"""A small deterministic eval for the pull request scenario (T-P1 to T-P16). No network and no API calls.
 
 names.json beside it holds the case names, some of them hostile. model.json says what the "model" gets wrong:
   fail                cases that fail in every run

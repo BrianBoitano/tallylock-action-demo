@@ -31,7 +31,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 
 ### Pull requests
 
-`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P15 of tallylock-action v2, and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Two cases touch something else for a while and put it back: T-P10 pushes to the store branch, and T-P15 puts a workflow on `main`, because GitHub runs a schedule only there. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
+`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P16 of tallylock-action v2, and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Two cases touch something else for a while and put it back: T-P10 pushes to the store branch, and T-P15 puts a workflow on `main`, because GitHub runs a schedule only there. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
 
 | Case | What it shows |
 |---|---|
@@ -50,6 +50,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 | T-P13 | A required check after the base branch changes: an old green check does not allow the merge (needs T-P6) |
 | T-P14 | No baseline is left: the check blocks and says what to do, and passes after a new run of the base branch |
 | T-P15 | A baseline from a scheduled run |
+| T-P16 | The run of the base branch is run again: which attempt is the baseline, and what the comment says of it |
 
 ## License
 

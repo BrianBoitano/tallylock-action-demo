@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live scenario T-6 to T-15 of the TallyLock release check (spec 9.3) on the demo repository, and T-L1 to T-L7
-# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P15 of pull requests (TallyLock 0.3,
+# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P16 of pull requests (TallyLock 0.3,
 # Part 3, tallylock-action v2).
 #
 # Needs gh, git and python3, and in the environment:
@@ -19,12 +19,12 @@
 #   bash scenario/run.sh T-9
 #   SERIES=4 bash scenario/run.sh signed    (T-L1, T-L2, T-L3, T-L4, T-L5, T-L7, in that order)
 #   SERIES=4 bash scenario/run.sh T-L4
-#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P15, in that order)
+#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P16, in that order)
 #   SERIES=6 bash scenario/run.sh T-P3      (one case; each needs T-P1 first, and T-P4, T-P12 and T-P13 say what else)
 # The signed-label cases need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later, set
-# sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock TL_VERSION (default
-# 0.2.0b3) for the reader's check only from that commit's hash-pinned requirements/sign/tallylock-TL_VERSION.txt
-# (pip and venv needed).
+# sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock for the reader's check
+# only from the newest hash-pinned file in that commit's requirements/sign/ (pip and venv needed).
+# T-6 to T-15 and the signed cases run the release workflows with repeat: '5', which v2's noise rule needs for six cases.
 # Each case pushes one change at a time, waits for its workflow run, checks the run, the gate report, the store
 # branch and the release, and prints PASS or FAIL with the run URL. State (run IDs, what was pushed, results)
 # is kept in $WORK/state.json, so a case whose tag was already pushed re-checks its recorded run instead of
@@ -216,6 +216,8 @@ for path in Path(folder).glob("*.yml"):
     text = re.sub(r"(?m)^(\s+name: )release(?:-s[0-9]+)?$", rf"\g<1>{gate}", text)
     text = re.sub(r"(?m)^(\s+name: )beta(?:-s[0-9]+)?$", rf"\g<1>{beta}", text)
     text = re.sub(r"(?m)^(\s+ledger-branch: )tallylock-ledger(?:-s[0-9]+)?$", rf"\g<1>{ledger}", text)
+    # v2 compares with the noise rule, and six cases need 5 runs for that.
+    text = re.sub(r"(?m)^(\s+repeat: )'3'$", r"\g<1>'5'", text)
     path.write_text(text)
 PY
   if ! g diff --quiet; then
@@ -242,7 +244,8 @@ t6() {
   expect "first adoption" eq "$(jget "$report" 'd["no_baseline"]["value"]')" first_adoption
   expect "no_baseline is a warning" eq "$(jget "$report" '[r["severity"] for r in d["reasons"] if r["code"] == "no_baseline"]')" '["warn"]'
   expect "the store branch exists" gh api "repos/$REPO/branches/$LEDGER" --silent
-  expect "the release carries both files" eq "$(gh release view $(tg v0.1.0) -R "$REPO" --json assets --jq '[.assets[].name] | sort | join(" ")')" "tallylock-$GATE-$plan8.tallylock.json tallylock-$GATE-gate.json"
+  # The signed cases leave signing on in release.yml, so a label may be there too.
+  expect "the release carries both files" eq "$(gh release view $(tg v0.1.0) -R "$REPO" --json assets --jq '[.assets[].name | select(endswith(".label.sigstore.json") | not)] | sort | join(" ")')" "tallylock-$GATE-$plan8.tallylock.json tallylock-$GATE-gate.json"
   expect "gh release verify $(tg v0.1.0) passes" gh release verify $(tg v0.1.0) -R "$REPO"
   rm -rf "$WORK/t6-artifacts" && all_artifacts "$id" "$WORK/t6-artifacts"
   expect "no artifact of the run holds stdout, stderr or an export file" no_outputs "$WORK/t6-artifacts"
@@ -296,13 +299,13 @@ t8() {
   report="$dir/tallylock-$GATE-gate.json"
   expect "the re-run failed" eq "$(conclusion "$id")" failure
   expect "the gate report is from attempt 2" eq "$(jget "$report" 'd["context"]["run_attempt"]')" 2
-  expect "the plan holds both runs' attempts (2 x 3) and is still blocked" eq "$(jget "$report" '[d["candidate"]["runs"], d["verdict"], d["claims"]["pass_rate"]]')" '[6, "blocked", "worse"]'
+  expect "the plan holds both runs' attempts (2 x 5) and is still blocked" eq "$(jget "$report" '[d["candidate"]["runs"], d["verdict"], d["claims"]["pass_rate"]]')" '[10, "blocked", "worse"]'
   # The eval writes "OPENAI_API_KEY set" or "unset" into its export's identifier, which each attempt's
   # case-results.json keeps (a kept file in the redacted store). The receipt holds no outputs.
   store_tree "$WORK/t8-store"
   plan=$(state_get T-7.plan)
-  expect "the eval of the re-run saw OPENAI_API_KEY (attempts 4 to 6 say set)" eq "$(for n in 4 5 6; do grep -c "OPENAI_API_KEY set" "$WORK/t8-store/.tallylock/plans/$plan/attempts/run-$n/artifacts/case-results.json"; done | tr '\n' ' ')" "1 1 1 "
-  expect "the first run's eval had no key (attempts 1 to 3 say unset)" eq "$(for n in 1 2 3; do grep -c "OPENAI_API_KEY unset" "$WORK/t8-store/.tallylock/plans/$plan/attempts/run-$n/artifacts/case-results.json"; done | tr '\n' ' ')" "1 1 1 "
+  expect "the eval of the re-run saw OPENAI_API_KEY (attempts 6 to 10 say set)" eq "$(for n in 6 7 8 9 10; do grep -c "OPENAI_API_KEY set" "$WORK/t8-store/.tallylock/plans/$plan/attempts/run-$n/artifacts/case-results.json"; done | tr '\n' ' ')" "1 1 1 1 1 "
+  expect "the first run's eval had no key (attempts 1 to 5 say unset)" eq "$(for n in 1 2 3 4 5; do grep -c "OPENAI_API_KEY unset" "$WORK/t8-store/.tallylock/plans/$plan/attempts/run-$n/artifacts/case-results.json"; done | tr '\n' ' ')" "1 1 1 1 1 "
   rm -rf "$WORK/t8-search" && all_artifacts "$id" "$WORK/t8-search/artifacts"
   expect "no artifact of the run holds stdout, stderr or an export file" no_outputs "$WORK/t8-search/artifacts"
   store_tree "$WORK/t8-search/store"
@@ -501,18 +504,25 @@ t15() {
 # is the owner's. These cases use tags vS.10.0 to vS.11.2 (S is the series, 0 without one), which T-6 to T-15
 # never use, and they need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later.
 tl_tag() { tg "$1"; }
-TL_VERSION=${TL_VERSION:-0.2.0b3}
-TL_SIGN_FILE=requirements/sign/tallylock-$TL_VERSION.txt
 tl() { "$WORK/tl-venv/bin/tallylock" "$@"; }
-tl_install() { # TallyLock $TL_VERSION with the sign extra, installed only from the action's hash-pinned sign file
-  if [ -x "$WORK/tl-venv/bin/tallylock" ] && [ "$(tl --version)" = "$TL_VERSION" ]; then return 0; fi
-  gh api "repos/TriplePassLabs/tallylock-action/contents/$TL_SIGN_FILE?ref=$ACTION_SHA" \
-    -H "Accept: application/vnd.github.raw" > "$WORK/tl-sign.txt"
+action_file() { # FOLDER DEST: the newest TallyLock file in a folder of the action under test; prints its name
+  local file
+  file=$(gh api "repos/TriplePassLabs/tallylock-action/contents/$1?ref=$ACTION_SHA" --jq '.[].name' |
+    grep '^tallylock-' | sort -V | tail -1)
+  [ -n "$file" ] || die "the action at $ACTION_SHA has no TallyLock file in $1"
+  gh api "repos/TriplePassLabs/tallylock-action/contents/$1/$file?ref=$ACTION_SHA" \
+    -H "Accept: application/vnd.github.raw" > "$2"
+  echo "$file"
+}
+tl_install() { # TallyLock with the sign extra, installed only from the action's hash-pinned sign file
+  local file
+  if [ -x "$WORK/tl-venv/bin/tallylock" ]; then return 0; fi
+  file=$(action_file requirements/sign "$WORK/tl-sign.txt")
   rm -rf "$WORK/tl-venv"
   python3 -m venv "$WORK/tl-venv"
   "$WORK/tl-venv/bin/python" -m pip install -q --disable-pip-version-check --require-hashes --only-binary :all: \
     --no-deps -r "$WORK/tl-sign.txt"
-  [ "$(tl --version)" = "$TL_VERSION" ] || die "the hashed install did not give tallylock $TL_VERSION"
+  [ "tallylock-$(tl --version).txt" = "$file" ] || die "the hashed install did not give the TallyLock of $file"
 }
 sign_config() { # on | drop-id-token | restore-id-token: edit release.yml, then commit and push when it changed
   python3 - "$WORK/repo/.github/workflows/release.yml" "$1" <<'PY'
@@ -727,7 +737,7 @@ tl7() {
   expect "no label: the run never called label sign" not has "$(job_log "$id" check)" "label sign"
   gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
 }
-# Pull requests (tallylock-action v2.0.0, TallyLock 0.3 Part 3): T-P1 to T-P15. They need ACTION_SHA to be a commit of
+# Pull requests (tallylock-action v2.0.0, TallyLock 0.3 Part 3): T-P1 to T-P16. They need ACTION_SHA to be a commit of
 # v2.0.0 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
 # of 40 cases (scenario/pulls/) and their lock, $PBASE-weak is the same with six cases that fail, $PBASE-gone loses its
 # baseline, and $PBASE-plain has an eval that prints one number. Only T-P15 changes main, because GitHub runs a schedule
@@ -739,13 +749,8 @@ PGATE=pulls${SERIES:+-s$SERIES}
 SIX='["case-01", "case-02", "case-03", "case-04", "case-05", "case-06"]'
 tp() { "$WORK/tp-venv/bin/tallylock" "$@"; }
 tp_install() { # the newest TallyLock of the action under test, only from its hash-pinned requirements file
-  local file
   if [ -x "$WORK/tp-venv/bin/tallylock" ]; then return 0; fi
-  file=$(gh api "repos/TriplePassLabs/tallylock-action/contents/requirements?ref=$ACTION_SHA" --jq '.[].name' |
-    grep '^tallylock-' | sort -V | tail -1)
-  [ -n "$file" ] || die "the action at $ACTION_SHA ships no requirements file"
-  gh api "repos/TriplePassLabs/tallylock-action/contents/requirements/$file?ref=$ACTION_SHA" \
-    -H "Accept: application/vnd.github.raw" > "$WORK/tp-requirements.txt"
+  action_file requirements "$WORK/tp-requirements.txt" > /dev/null
   rm -rf "$WORK/tp-venv"
   python3 -m venv "$WORK/tp-venv"
   "$WORK/tp-venv/bin/python" -m pip install -q --disable-pip-version-check --require-hashes --only-binary :all: \
@@ -831,6 +836,10 @@ p_open() { # CASE BASE TITLE: open the case's pull request from HEAD, once; sets
   fi
   HEAD_SHA=$(state_get "$1.head")
 }
+p_baseline_run() { # [GATE_SUFFIX]: the run whose artifact was the baseline of the check in RUN, from its gate report
+  local gate="$PGATE${1:-}"
+  jget "$(artifact "$RUN" "tallylock-$gate")/tallylock-$gate-gate.json" 'str(d["action"]["branch_baseline"]["run"])'
+}
 p_answer() { # CASE [WORKFLOW]: wait for the run of the case's pull request; sets RUN and BODY
   RUN=$(state_get "$1.run")
   [ -n "$RUN" ] || RUN=$(p_run "${2:-tallylock.yml}" "$HEAD_SHA" pull_request)
@@ -875,8 +884,8 @@ tp2() { # no clear change
   expect "one comment" eq "$COUNT" 1
   expect "it says no clear change" says "no clear change, check passed"
   expect "it names the base branch and its commit" has "$BODY" "merged into \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)."
-  expect "it names the baseline's plan and run" has "$BODY" "baseline plan $(state_get T-P1.plan | cut -c1-8)"
-  expect "and the run that recorded it" has "$BODY" "The baseline is what run $(state_get T-P1.run) of that branch recorded"
+  expect "it says where the baseline is from" has "$BODY" "baseline: the receipt recorded by this repository's own run on \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)"
+  expect "and it is what T-P1's run recorded" eq "$(p_baseline_run)" "$(state_get T-P1.run)"
   expect "it links to the receipt and the run" has "$BODY" "/actions/runs/$RUN/attempts/1#artifacts"
   p_close
 }
@@ -1257,7 +1266,7 @@ tp14() { # no baseline is left, then a new one
   fi
   expect "with a new baseline the same check passes" eq "$(job_field "$RUN" check conclusion)" success
   expect "the comment says no clear change" says "no clear change, check passed"
-  expect "it names the new run" has "$BODY" "what run $(state_get T-P14.refresh) of that branch recorded"
+  expect "it was compared with the new run" eq "$(p_baseline_run)" "$(state_get T-P14.refresh)"
   expect "the red answer stays as a line" has "$BODY" "- run $RUN, attempt 1: **blocked**"
   p_close
 }
@@ -1298,10 +1307,48 @@ tp15() { # a baseline from a scheduled run
   RUN=$(state_get T-P15.run)
   wait_run "$RUN"
   p_comment "$PGATE-daily"
-  run=$(sed -n 's/.*The baseline is what run \([0-9]*\) of that branch recorded.*/\1/p' <<<"$BODY")
+  run=$(p_baseline_run -daily)
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "the comment says no clear change" says "no clear change, check passed" -daily
   expect "it was compared with a scheduled run of main" eq "$(gh run view "${run:-0}" -R "$REPO" --json event,headBranch --jq '"\(.event) \(.headBranch)"')" "schedule main"
+  p_close
+}
+
+tp16() { # the run of the base branch is run again
+  local list="$WORK/tp16-artifacts.json" dir seen words
+  if [ -z "$(state_get "branches.$PBASE-twice")" ]; then
+    p_from "$PBASE"
+    p_note "A base branch whose run is run again (T-P16)."
+  fi
+  RUN=$(state_get T-P16.push)
+  if [ -z "$RUN" ]; then
+    p_branch "$PBASE-twice"
+    state_set T-P16.push "$RUN"
+  fi
+  if [ "$(gh run view "$RUN" -R "$REPO" --json attempt --jq .attempt)" = 1 ]; then
+    for seen in $(seq 0 5 120); do
+      [ "$(artifact_names "$RUN")" = "tallylock-$PGATE" ] && break
+      sleep 5
+    done
+    printf '        the artifact was in the list %s seconds after the run was done\n' "$seen"
+    expect "within a minute" test "$seen" -le 60
+    gh run rerun "$RUN" -R "$REPO"
+    sleep 15
+  fi
+  wait_run "$RUN" 2
+  gh api "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq "[.artifacts[] | select(.name == \"tallylock-$PGATE\") | .id]" > "$list"
+  printf '        artifacts named tallylock-%s after two attempts: %s\n' "$PGATE" "$(jget "$list" 'len(d)')"
+  dir=$(artifact "$RUN" "tallylock-$PGATE")
+  printf '        attempt 2 says of itself: %s (its own commit is %s)\n' \
+    "$(jget "$dir/tallylock-$PGATE-gate.json" 'd["action"]["branch_state"]')" "$(state_get "branches.$PBASE-twice" | cut -c1-8)"
+  words=", attempt 2, started by hand"
+  if [ "$(jget "$list" 'len(d)')" = 2 ]; then words=", started by a push"; fi
+  p_from "$PBASE-twice"
+  p_note "A change that breaks nothing (T-P16)."
+  p_open T-P16 "$PBASE-twice" "the base run was run again"
+  p_answer T-P16
+  expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "the comment says which attempt it used and who started it" has "$BODY" "The baseline is from run $(state_get T-P16.push)$words."
   p_close
 }
 
@@ -1328,10 +1375,10 @@ run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run U
 CASES=(T-6:t6 T-7:t7 T-8:t8 T-9:t9 T-10:t10 T-11:t11 T-12:t12 T-13:t13 T-14:t14 T-15:t15)
 TL_CASES=(T-L1:tl1 T-L2:tl2 T-L3:tl3 T-L4:tl4 T-L5:tl5 T-L7:tl7)
 P_CASES=(T-P1:tp1 T-P2:tp2 T-P3:tp3 T-P4:tp4 T-P5:tp5 T-P6:tp6 T-P7:tp7 T-P8:tp8 T-P9:tp9 T-P10:tp10 T-P11:tp11 T-P12:tp12
-  T-P13:tp13 T-P14:tp14 T-P15:tp15)
+  T-P13:tp13 T-P14:tp14 T-P15:tp15 T-P16:tp16)
 wanted=${1:-all}
 # all: T-6 to T-15. signed: T-L1 to T-L7 (no T-L6), in a series of their own (SERIES=N, see the header).
-# pulls: T-P1 to T-P15, in a series of their own too.
+# pulls: T-P1 to T-P16, in a series of their own too.
 if [ "$wanted" = signed ] || [[ "$wanted" == T-L* ]]; then group=("${TL_CASES[@]}");
 elif [ "$wanted" = pulls ] || [[ "$wanted" == T-P* ]]; then group=("${P_CASES[@]}")
 else group=("${CASES[@]}"); fi
@@ -1339,7 +1386,7 @@ selected=()
 for item in "${group[@]}"; do
   if [[ " all signed pulls " == *" $wanted "* ]] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
 done
-[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P15"
+[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P16"
 # Each case runs in a subshell, so a case that stops on an error is recorded as FAIL and the rest still run.
 # (errexit is switched on inside the subshell explicitly: in an if or || context bash would ignore it.)
 for item in "${selected[@]}"; do
