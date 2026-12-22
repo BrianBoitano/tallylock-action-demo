@@ -1,6 +1,6 @@
 name: Pull requests
 
-# The pull request workflow of the action's README, for T-P1 to T-P7 and T-P9 to T-P14. It has no schedule: GitHub runs
+# The pull request workflow of the action's README, for every case but T-P8 and T-P15. It has no schedule: GitHub runs
 # those on the default branch only, and T-P15 has a workflow of its own for that.
 # scenario/run.sh fills in the action's commit, the branches, the gate name and the store branch as plain text: a fork
 # pull request gets no repository variables. The last step of the comment job prints its outputs, because a job summary
@@ -8,9 +8,11 @@ name: Pull requests
 
 on:
   push:
-    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice, SCENARIO_BASE-again]
+    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice, SCENARIO_BASE-again,
+               SCENARIO_BASE-cases]
   pull_request:
-    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice, SCENARIO_BASE-again]
+    branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice, SCENARIO_BASE-again,
+               SCENARIO_BASE-cases]
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 

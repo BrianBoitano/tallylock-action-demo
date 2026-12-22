@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live scenario T-6 to T-15 of the TallyLock release check (spec 9.3) on the demo repository, and T-L1 to T-L7
-# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P17 of pull requests (TallyLock 0.3,
+# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P18 of pull requests (TallyLock 0.3,
 # Part 3, tallylock-action v2).
 #
 # Needs gh, git and python3, and in the environment:
@@ -21,7 +21,7 @@
 #   bash scenario/run.sh T-9
 #   SERIES=4 bash scenario/run.sh signed    (T-L1, T-L2, T-L3, T-L4, T-L5, T-L7, in that order)
 #   SERIES=4 bash scenario/run.sh T-L4
-#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P17, in that order)
+#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P18, in that order)
 #   SERIES=6 bash scenario/run.sh T-P3      (one case; each needs T-P1 first, and T-P4, T-P12 and T-P13 say what else)
 # The signed-label cases need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later, set
 # sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock for the reader's check
@@ -760,7 +760,7 @@ tl7() {
   expect "no label: the run never called label sign" not has "$(job_log "$id" check)" "label sign"
   gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
 }
-# Pull requests (tallylock-action v2.0.0, TallyLock 0.3 Part 3): T-P1 to T-P17. They need ACTION_SHA to be a commit of
+# Pull requests (tallylock-action v2.0.0, TallyLock 0.3 Part 3): T-P1 to T-P18. They need ACTION_SHA to be a commit of
 # v2.0.0 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
 # of 40 cases (scenario/pulls/) and their lock, $PBASE-weak is the same with six cases that fail, $PBASE-gone loses its
 # baseline, and $PBASE-plain has an eval that prints one number. Only T-P15 changes main, because GitHub runs a schedule
@@ -825,6 +825,14 @@ p_plan() { # FOLDER COMMIT FAIL: record the check's own plan of a commit there, 
   (cd "$1" && DEMO_FAIL=$3 tp run --max-attempts 100 --no-tsa --no-anchor --repeat 5 --lock evals/lock.json \
     --import cases-jsonl-v1:results.jsonl -- python3 evals/run_eval.py --seed '{seed}' >/dev/null)
   ls "$1/.tallylock/plans"
+}
+p_cases() { # EXPRESSION: change n, the list of the case names, and write a new lock by the README's commands
+  (cd "$WORK/repo" && python3 -c 'if True:
+      import json, sys
+      n = json.load(open("evals/names.json", encoding="utf-8"))
+      json.dump(eval(sys.argv[1]), open("evals/names.json", "w", encoding="utf-8"), indent=1)' "$1" \
+    && rm evals/lock.json && python3 evals/run_eval.py && tp lock new --profile cases-jsonl-v1 \
+      --cases-from results.jsonl --name "demo pull request cases" --out evals/lock.json && rm results.jsonl)
 }
 p_base() { # the base branch of the series, made once
   if [ -n "$(state_get "branches.$PBASE")" ]; then return 0; fi
@@ -1423,6 +1431,47 @@ tp17() { # the newest run of the base branch is run again with a weak draw
   p_close
 }
 
+tp18() { # two cases are added, then one is removed
+  local base="$PBASE-cases" first second dir
+  if [ -z "$(state_get "branches.$base")" ]; then
+    p_from "$PBASE"
+    p_note "A base branch whose cases change (T-P18)."
+  fi
+  p_branch "$base"
+  first=$RUN
+  if [ -z "$(state_get T-P18.pr)" ]; then
+    p_from "$base"
+    p_cases 'n + ["case-41", "case-42"]'
+    g commit -q -am "Two more cases, and their lock (T-P18)"
+  fi
+  p_open T-P18 "$base" "two more cases"
+  p_answer T-P18
+  expect "with new cases the check passed" eq "$(job_field "$RUN" check conclusion)" success
+  # The first run of a branch that was made from another one has nothing older to compare with.
+  expect "the comment says so" says "this pull request changes the check itself, against a baseline that could not be compared itself at $(state_get "branches.$base" | cut -c1-8), check passed"
+  expect "the old cases were compared with the run of the old lock" eq "$(p_baseline_run)" "$first"
+  expect "and the new ones are counted" has "$BODY" "2 cases are new in the candidate's lock and passed 10 of 10 times."
+  if [ -z "$(state_get T-P18.second)" ]; then
+    g push -q origin "$HEAD_SHA:refs/heads/$base"
+    state_set T-P18.second "$HEAD_SHA"
+  fi
+  second=$(p_run tallylock.yml "$HEAD_SHA" push)
+  wait_run "$second"
+  dir=$(artifact "$second" "tallylock-$PGATE")
+  expect "the push that merged them is fine" eq "$(jget "$dir/tallylock-$PGATE-gate.json" 'd["action"]["branch_state"]["state"]')" fine
+  if [ -z "$(state_get T-P18b.pr)" ]; then
+    p_from "$base"
+    p_cases '[name for name in n if name != "case-42"]'
+    g commit -q -am "One case less, and its lock (T-P18)"
+  fi
+  p_open T-P18b "$base" "a case less"
+  p_answer T-P18b
+  expect "with a case less the check failed" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "the comment says not compared" says "not compared, and this pull request changes the check itself, check blocked"
+  expect "and it says what changed" has "$BODY" "1 case is gone"
+  p_close
+}
+
 run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run URL
   local tcase=$1 fn=$2 id url
   if [ "$(state_get "$tcase.result")" = PASS ] && [ "${FORCE:-0}" != 1 ]; then
@@ -1446,10 +1495,10 @@ run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run U
 CASES=(T-6:t6 T-7:t7 T-8:t8 T-9:t9 T-10:t10 T-11:t11 T-12:t12 T-13:t13 T-14:t14 T-15:t15)
 TL_CASES=(T-L1:tl1 T-L2:tl2 T-L3:tl3 T-L4:tl4 T-L5:tl5 T-L7:tl7)
 P_CASES=(T-P1:tp1 T-P2:tp2 T-P3:tp3 T-P4:tp4 T-P5:tp5 T-P6:tp6 T-P7:tp7 T-P8:tp8 T-P9:tp9 T-P10:tp10 T-P11:tp11 T-P12:tp12
-  T-P13:tp13 T-P14:tp14 T-P15:tp15 T-P16:tp16 T-P17:tp17)
+  T-P13:tp13 T-P14:tp14 T-P15:tp15 T-P16:tp16 T-P17:tp17 T-P18:tp18)
 wanted=${1:-all}
 # all: T-6 to T-15. signed: T-L1 to T-L7 (no T-L6), in a series of their own (SERIES=N, see the header).
-# pulls: T-P1 to T-P17, in a series of their own too.
+# pulls: T-P1 to T-P18, in a series of their own too.
 if [ "$wanted" = signed ] || [[ "$wanted" == T-L* ]]; then group=("${TL_CASES[@]}");
 elif [ "$wanted" = pulls ] || [[ "$wanted" == T-P* ]]; then group=("${P_CASES[@]}")
 else group=("${CASES[@]}"); fi
@@ -1457,7 +1506,7 @@ selected=()
 for item in "${group[@]}"; do
   if [[ " all signed pulls " == *" $wanted "* ]] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
 done
-[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P17"
+[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P18"
 # Each case runs in a subshell, so a case that stops on an error is recorded as FAIL and the rest still run.
 # (errexit is switched on inside the subshell explicitly: in an if or || context bash would ignore it.)
 for item in "${selected[@]}"; do
