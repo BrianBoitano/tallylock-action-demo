@@ -7,6 +7,8 @@
 #   GH_TOKEN    a token with admin rights on the demo repository, the workflow scope and the right to fork it.
 #               This script hands it to gh and git only through the environment and never prints it.
 #   ACTION_SHA  the 40-hex commit of TriplePassLabs/tallylock-action under test.
+# git must commit with the address of a GitHub account that can write to the repository: its global user.email, or
+# GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL. Without one the script does not start (see known_author).
 # Optional: REPO (default TriplePassLabs/tallylock-action-demo), WORK (local folder, default under TMPDIR),
 #           FORCE=1 to run a case again that already passed.
 #           SERIES=N to run the whole suite again on new tags: v0.1.0 becomes vN.1.0, beta/v0.4.0-rc1 becomes
@@ -49,6 +51,27 @@ for tool in gh git python3; do command -v "$tool" >/dev/null || die "$tool is no
 : "${GH_TOKEN:?Set GH_TOKEN in the environment. This script never prints it.}"
 [[ "${ACTION_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "Set ACTION_SHA to the 40-hex commit of tallylock-action to test"
 mkdir -p "$WORK"
+
+# GitHub finds the account behind a commit by its email address, and ties a schedule to the account that committed the
+# cron line. The first try of T-P15, with an address that ends in .invalid, got no scheduled run in 90 minutes. So this
+# asks git which addresses it will use where the scenario commits. The config of the folder this script is in does not
+# count there.
+known_author() {
+  local who mail where=/
+  if [ -d "$WORK/repo/.git" ]; then where=$WORK/repo; fi
+  for who in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+    mail=$(git -C "$where" -c user.useConfigOnly=true var "$who" 2>/dev/null) || mail=""
+    mail=${mail#*<}
+    mail=${mail%%>*}
+    case "$mail" in
+      "" | *.invalid)
+        die "git would commit as '${mail:-nobody}' ($who), and that is no GitHub account. GitHub ties a schedule to" \
+          "the account that committed its cron line, so T-P15 would wait for nothing. Set git's global user.email, or" \
+          "GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL, to the address of an account that can write to $REPO." ;;
+    esac
+  done
+}
+known_author
 
 # git through gh's credential helper, so the token stays in the environment.
 g() { git -C "$WORK/repo" -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
@@ -1247,8 +1270,8 @@ tp14() { # no baseline is left, then a new one
     expect "without a baseline the check fails" eq "$(job_field "$RUN" check conclusion)" failure
     expect "the comment says not compared" says "not compared, check blocked"
     expect "it says what to do" has "$BODY" "Run this workflow on the base branch (Actions, Run workflow), then run this check again."
-    # A manual run makes a new baseline. GitHub may refuse one for a workflow that is not on the default branch, as here;
-    # then the push run is run again, which makes one too.
+    # A manual run makes a new baseline. GitHub's docs want the workflow on the default branch for that. This one is not
+    # there, and GitHub ran it all the same (2026-12-22). If it refuses, the push run is run again, which makes one too.
     if gh workflow run tallylock.yml -R "$REPO" --ref "$PBASE-gone"; then
       sleep 15
       id=$(p_run tallylock.yml "$(state_get "branches.$PBASE-gone")" workflow_dispatch)
