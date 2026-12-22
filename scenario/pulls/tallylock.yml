@@ -1,0 +1,84 @@
+name: Pull requests
+
+# The pull request workflow of the action's README, for T-P1 to T-P7 and T-P9 to T-P13.
+# scenario/run.sh fills in the action's commit, the branches, the gate name and the store branch as plain text: a fork
+# pull request gets no repository variables. The last step of the comment job prints its outputs, because a job summary
+# cannot be read through the API.
+
+on:
+  push:
+    branches: [SCENARIO_BASE, SCENARIO_BASE-weak]
+  pull_request:
+    branches: [SCENARIO_BASE, SCENARIO_BASE-weak]
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: TriplePassLabs/tallylock-action@ACTION_SHA # v2
+        with:
+          command: '["python3", "evals/run_eval.py", "--seed", "{seed}"]'
+          import: cases-jsonl-v1:results.jsonl
+          name: SCENARIO_GATE
+          ledger-branch: SCENARIO_LEDGER
+          lock: evals/lock.json
+          baseline: branch
+          min-detectable: ${{ vars.TALLYLOCK_MIN_DETECTABLE || '0.10' }}
+
+  store:
+    needs: check
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: SCENARIO_LEDGER
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: TriplePassLabs/tallylock-action/store@ACTION_SHA # v2
+        with:
+          name: SCENARIO_GATE
+          ledger-branch: SCENARIO_LEDGER
+
+  comment:
+    needs: check
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: tallylock-comment-${{ github.event.pull_request.number }}
+      queue: max
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: TriplePassLabs/tallylock-action/comment@ACTION_SHA # v2
+        id: comment
+        with:
+          name: SCENARIO_GATE
+          ledger-branch: SCENARIO_LEDGER
+          lock: evals/lock.json
+          baseline: branch
+          min-detectable: ${{ vars.TALLYLOCK_MIN_DETECTABLE || '0.10' }}
+      - name: Print the outputs
+        if: ${{ !cancelled() }}
+        env:
+          VERDICT: ${{ steps.comment.outputs.verdict }}
+          URL: ${{ steps.comment.outputs.comment-url }}
+        run: echo "The comment job says verdict=$VERDICT url=$URL."
