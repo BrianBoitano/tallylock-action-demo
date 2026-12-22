@@ -11,6 +11,7 @@
 # GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL. Without one the script does not start (see known_author).
 # Optional: REPO (default TriplePassLabs/tallylock-action-demo), WORK (local folder, default under TMPDIR),
 #           FORCE=1 to run a case again that already passed.
+#           SCHEDULE_MINUTES=N for how long T-P15 waits for GitHub's schedule (90). Its workflow stays on main as long.
 #           SERIES=N to run the whole suite again on new tags: v0.1.0 becomes vN.1.0, beta/v0.4.0-rc1 becomes
 #           beta/vN.4.0-rc1, the gates are named release-sN and beta-sN, the store branch is tallylock-ledger-sN,
 #           and WORK and the state are the series' own. The first case writes these names into the workflows
@@ -35,6 +36,8 @@ set -euo pipefail
 REPO=${REPO:-TriplePassLabs/tallylock-action-demo}
 SERIES=${SERIES:-}
 [[ -z "$SERIES" || "$SERIES" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "SERIES must be a whole number from 1 to 999" >&2; exit 2; }
+SCHEDULE_MINUTES=${SCHEDULE_MINUTES:-90}
+[[ "$SCHEDULE_MINUTES" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "SCHEDULE_MINUTES must be a whole number from 1 to 9999" >&2; exit 2; }
 # A series shifts every tag (v0.X.Y becomes vSERIES.X.Y), and uses its own gate names, ledger branch and WORK.
 WORK=${WORK:-${TMPDIR:-/tmp}/tallylock-action-demo-scenario${SERIES:+-s$SERIES}}
 STATE=$WORK/state.json
@@ -1325,13 +1328,13 @@ tp15() { # a baseline from a scheduled run
     if ! g diff --cached --quiet; then g commit -q -m "A scheduled baseline, for the time of T-P15"; push_main; fi
     state_set T-P15.main "$(g rev-parse HEAD)"
     # Every 5 minutes, says the workflow. GitHub often starts the first run much later.
-    for _ in $(seq 1 180); do
+    for _ in $(seq 1 $((SCHEDULE_MINUTES * 2))); do
       run=$(gh run list -R "$REPO" --workflow scheduled.yml --event schedule --status success --commit "$(state_get T-P15.main)" \
         --limit 1 --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null) || run=""
       [ -z "$run" ] || break
       sleep 30
     done
-    [ -n "$run" ] || die "no scheduled run of main succeeded within 90 minutes"
+    [ -n "$run" ] || die "no scheduled run of main succeeded within $SCHEDULE_MINUTES minutes"
     p_note "A change that breaks nothing (T-P15)."
     p_open T-P15 main "a scheduled baseline"
   fi
