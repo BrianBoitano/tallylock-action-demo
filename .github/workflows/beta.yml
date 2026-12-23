@@ -36,14 +36,14 @@ jobs:
 
       - name: Run the locked tests and compare with the previous beta release
         id: gate
-        uses: TriplePassLabs/tallylock-action@0f992f3d72ba9ef0e4b7c7ff8481bb0586fcef2a # v1.0.0
+        uses: TriplePassLabs/tallylock-action@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v1.0.0
         with:
-          name: beta
-          ledger-branch: tallylock-ledger
+          name: beta-s11
+          ledger-branch: tallylock-ledger-s11
           lock: evals/lock.json
           command: '["python3", "evals/run_eval.py", "--seed", "{seed}"]'
           import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
-          repeat: '3'
+          repeat: '5'
 
   store:
     needs: check
@@ -57,10 +57,10 @@ jobs:
     steps:
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@0f992f3d72ba9ef0e4b7c7ff8481bb0586fcef2a # v1.0.0
+        uses: TriplePassLabs/tallylock-action/store@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v1.0.0
         with:
-          name: beta
-          ledger-branch: tallylock-ledger
+          name: beta-s11
+          ledger-branch: tallylock-ledger-s11
 
   release:
     needs: [check, store]
@@ -72,8 +72,8 @@ jobs:
       contents: write
     steps:
       - name: Create the prerelease or release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@0f992f3d72ba9ef0e4b7c7ff8481bb0586fcef2a # v1.0.0
+        uses: TriplePassLabs/tallylock-action/attach@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v1.0.0
         with:
-          name: beta
+          name: beta-s11
           store-tip: ${{ needs.store.outputs.tip }}
           prerelease: ${{ contains(github.ref_name, '-') }}
