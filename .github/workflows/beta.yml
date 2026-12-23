@@ -38,8 +38,8 @@ jobs:
         id: gate
         uses: TriplePassLabs/tallylock-action@0759a9ef032802ec9f4cc1511ea55bb8cf11aabe # v2.1.1
         with:
-          name: beta-s20
-          ledger-branch: tallylock-ledger-s20
+          name: beta-s21
+          ledger-branch: tallylock-ledger-s21
           lock: evals/lock.json
           command: '["python3", "evals/run_eval.py", "--seed", "{seed}"]'
           import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
@@ -59,8 +59,8 @@ jobs:
         id: store
         uses: TriplePassLabs/tallylock-action/store@0759a9ef032802ec9f4cc1511ea55bb8cf11aabe # v2.1.1
         with:
-          name: beta-s20
-          ledger-branch: tallylock-ledger-s20
+          name: beta-s21
+          ledger-branch: tallylock-ledger-s21
 
   release:
     needs: [check, store]
@@ -74,6 +74,6 @@ jobs:
       - name: Create the prerelease or release with the receipt attached
         uses: TriplePassLabs/tallylock-action/attach@0759a9ef032802ec9f4cc1511ea55bb8cf11aabe # v2.1.1
         with:
-          name: beta-s20
+          name: beta-s21
           store-tip: ${{ needs.store.outputs.tip }}
           prerelease: ${{ contains(github.ref_name, '-') }}
