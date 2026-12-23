@@ -929,7 +929,7 @@ tp2() { # no clear change
   expect "it says where the baseline is from" has "$BODY" "Before (the baseline): the receipt recorded by this repository's own run on \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)"
   expect "and it is what T-P1's run recorded" eq "$(p_baseline_run)" "$(state_get T-P1.run)"
   expect "it links to the receipt and the run" has "$BODY" "/actions/runs/$RUN/attempts/1#artifacts"
-  expect "it links to the change of the file that the check runs" has "$BODY" "This pull request changes $(p_change evals/run_eval.py), which can be a part of the test. If the test got easier there, the numbers cannot show it."
+  expect "it links to the change of the file that the check runs" has "$BODY" "This pull request changes $(p_change evals/run_eval.py), which can be a part of the test. If the test got easier there, the numbers below cannot show it."
   expect "it links to the page that explains it" has "$BODY" "](https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md)"
   report=$(artifact "$RUN" "tallylock-$PGATE")
   expect "its receipt file holds every run that its plan allows" eq "$(jget "$(ls "$report"/*.tallylock.json)" '[len(d["ledger"]), __import__("json").loads(d["plan"])["metadata"]["tallylock_plan"]["max_attempts"]]')" '[5, 5]'
