@@ -7,7 +7,7 @@
 # Needs gh and git, and in the environment:
 #   GH_TOKEN    a token with admin rights on the repository and the workflow scope. This script hands it to gh and git
 #               only through the environment and never prints it.
-#   ACTION_SHA  the 40-hex commit of TriplePassLabs/tallylock-action v2.0.0.
+#   ACTION_SHA  the 40-hex commit of TriplePassLabs/tallylock-action v2.1.0.
 # Optional: REPO (default TriplePassLabs/tallylock-action-demo) and WORK (local folder, default under TMPDIR).
 #
 #   bash scenario/example.sh
@@ -26,7 +26,7 @@ export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 for tool in gh git; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
 : "${GH_TOKEN:?Set GH_TOKEN in the environment. This script never prints it.}"
-[[ "${ACTION_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "Set ACTION_SHA to the 40-hex commit of tallylock-action v2.0.0"
+[[ "${ACTION_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "Set ACTION_SHA to the 40-hex commit of tallylock-action v2.1.0"
 git -C "$ROOT" diff --quiet HEAD -- example LICENSE || die "example/ has changes that are not committed"
 mkdir -p "$WORK"
 
@@ -118,12 +118,13 @@ pull() { # BRANCH TITLE TEXT: the branch's open pull request, opened when there 
     PR=${PR##*/}
   fi
   run_of "$SHA" pull_request
-  # The number of our comments, the link to the first one, and its text without the two hidden lines.
+  # The number of our comments, the link to the first one, and its text without the hidden lines: v2.0.0 writes two of
+  # them, v2.1.0 three.
   text=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" \
     --jq "$mine | \"\(length)\n\(.[0].html_url)\n\(.[0].body)\"" | tr -d '\r')
   expect "there is one comment" eq "$(sed -n 1p <<<"$text")" 1
   LINK=$(sed -n 2p <<<"$text")
-  BODY=$(sed 1,4d <<<"$text")
+  BODY=$(sed -e 1,2d -e '/^<!-- tallylock-action /d' <<<"$text")
 }
 says() { eq "${BODY%%$'\n'*}" "### TallyLock (release): $1"; }
 merge() { # WANTED: what GitHub says about merging $PR, once it has worked it out, for up to a minute

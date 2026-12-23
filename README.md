@@ -44,7 +44,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 
 ### Pull requests
 
-`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P18 of tallylock-action v2, and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Two cases touch something else for a while and put it back: T-P10 pushes to the store branch, and T-P15 puts a workflow on `main`, because GitHub runs a schedule only there. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
+`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P18 of tallylock-action v2 (v2.1.0 or later), and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Two cases touch something else for a while and put it back: T-P10 pushes to the store branch, and T-P15 puts a workflow on `main`, because GitHub runs a schedule only there. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
 
 | Case | What it shows |
 |---|---|
