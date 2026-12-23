@@ -6,8 +6,8 @@ Real GitHub runs of the [TallyLock check](https://github.com/TriplePassLabs/tall
 
 Both pull requests change the prompt of a small support assistant, and both stay open:
 
-- [Trim the prompt](https://github.com/TriplePassLabs/tallylock-action-demo/pull/PR_TRIM) breaks three of 24 cases. The check is red, its comment names them, and GitHub blocks the merge.
-- [Soften the tone](https://github.com/TriplePassLabs/tallylock-action-demo/pull/PR_SOFTEN) breaks none. The pass rate falls a little, which is noise, and the check is green.
+- [Trim the prompt](https://github.com/TriplePassLabs/tallylock-action-demo/pull/41) breaks three of 24 cases. The check is red, its comment names them, and GitHub blocks the merge.
+- [Soften the tone](https://github.com/TriplePassLabs/tallylock-action-demo/pull/42) breaks none. The pass rate falls a little, which is noise, and the check is green.
 
 The assistant, its eval and the workflow are in [`example/`](example/). `scenario/example.sh` puts them on the branch [`example`](https://github.com/TriplePassLabs/tallylock-action-demo/tree/example), requires the check there, and opens the two pull requests.
 
