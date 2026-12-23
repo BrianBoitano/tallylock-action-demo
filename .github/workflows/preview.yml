@@ -42,5 +42,5 @@ jobs:
           command: '["python3", "evals/run_eval.py", "--seed", "{seed}"]'
           import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
           repeat: '5'
-          name: release-s17
-          ledger-branch: tallylock-ledger-s17
+          name: release-s18
+          ledger-branch: tallylock-ledger-s18
