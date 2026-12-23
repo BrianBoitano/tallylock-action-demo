@@ -40,6 +40,7 @@ jobs:
           name: SCENARIO_GATE
           ledger-branch: SCENARIO_LEDGER
           lock: evals/lock.json
+          check-files: evals/names.json
           baseline: branch
           repeat: ${{ vars.TALLYLOCK_REPEAT || '5' }}
           min-detectable: ${{ vars.TALLYLOCK_MIN_DETECTABLE || '0.10' }}
@@ -62,6 +63,7 @@ jobs:
         with:
           name: SCENARIO_GATE
           lock: evals/lock.json
+          check-files: evals/names.json
           baseline: branch
           min-detectable: ${{ vars.TALLYLOCK_MIN_DETECTABLE || '0.10' }}
           check-result: ${{ needs.check.result }}

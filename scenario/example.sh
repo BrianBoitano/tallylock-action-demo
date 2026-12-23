@@ -7,14 +7,15 @@
 # Needs gh and git, and in the environment:
 #   GH_TOKEN    a token with admin rights on the repository and the workflow scope. This script hands it to gh and git
 #               only through the environment and never prints it.
-#   ACTION_SHA  the 40-hex commit of TriplePassLabs/tallylock-action v2.1.2.
+#   ACTION_SHA  the 40-hex commit of TriplePassLabs/tallylock-action v2.1.3.
 # Optional: REPO (default TriplePassLabs/tallylock-action-demo) and WORK (local folder, default under TMPDIR).
 #
 #   bash scenario/example.sh
 #
 # It takes the committed files of example/ and commits as the author that this clone names. It can run again at any
 # time: what is right already stays as it is. A branch with other files gets one commit more and never a forced push,
-# and an open pull request is used again, so the two links stay the same.
+# and an open pull request is used again, so the two links stay the same. The comment stays too: the check of the new
+# commit updates it, and it counts the answers before.
 set -euo pipefail
 REPO=${REPO:-TriplePassLabs/tallylock-action-demo}
 WORK=${WORK:-${TMPDIR:-/tmp}/tallylock-action-demo-example}
@@ -26,7 +27,7 @@ export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 for tool in gh git; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
 : "${GH_TOKEN:?Set GH_TOKEN in the environment. This script never prints it.}"
-[[ "${ACTION_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "Set ACTION_SHA to the 40-hex commit of tallylock-action v2.1.2"
+[[ "${ACTION_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "Set ACTION_SHA to the 40-hex commit of tallylock-action v2.1.3"
 git -C "$ROOT" diff --quiet HEAD -- example LICENSE || die "example/ has changes that are not committed"
 mkdir -p "$WORK"
 
@@ -107,14 +108,25 @@ run_of() { # COMMIT EVENT: wait until the newest run of the commit has ended, fo
   die "no run of commit $1 ended within 40 minutes"
 }
 check_job() { gh run view "$RUN" -R "$REPO" --json jobs --jq '.jobs[] | select(.name == "check") | .conclusion'; }
-pull() { # BRANCH TITLE TEXT: the branch's open pull request, opened when there is none; sets PR, RUN, LINK and BODY
+pull_of() { gh pr list -R "$REPO" --state open --base "$BASE" --head "$1" --json number --jq '.[0].number // empty'; }
+text_of() { # BRANCH TEXT: what the branch's pull request says, in TEXT_NOW. An open one gets it now, before its new
+  # commit: GitHub runs the check for a new text too, and then that run is for the commit before.
+  TEXT_NOW="$2 This pull request is an example and stays open. When a new version of"
+  TEXT_NOW="$TEXT_NOW [the check](https://github.com/TriplePassLabs/tallylock-action) comes out, the comment here is"
+  TEXT_NOW="$TEXT_NOW made again."
+  PR=$(pull_of "$1")
+  if [ -z "$PR" ] || [ "$(gh pr view "$PR" -R "$REPO" --json body --jq .body | tr -d '\r')" = "$TEXT_NOW" ]; then
+    return 0
+  fi
+  gh pr edit "$PR" -R "$REPO" --body "$TEXT_NOW" > /dev/null
+  printf '  pull request %s has a new text\n' "$PR"
+}
+pull() { # BRANCH TITLE: the branch's open pull request, opened when there is none; sets PR, RUN, LINK and BODY
   local text mine='[.[] | select(.user.login == "github-actions[bot]"
     and (.body | startswith("<!-- tallylock-action comment: release -->")))]'
-  PR=$(gh pr list -R "$REPO" --state open --base "$BASE" --head "$1" --json number --jq '.[0].number // empty')
+  PR=$(pull_of "$1")
   if [ -z "$PR" ]; then
-    text="$3 This pull request is an example and stays open. The comment below is from"
-    text="$text [the TallyLock check](https://github.com/TriplePassLabs/tallylock-action)."
-    PR=$(gh pr create -R "$REPO" --base "$BASE" --head "$1" --title "$2" --body "$text")
+    PR=$(gh pr create -R "$REPO" --base "$BASE" --head "$1" --title "$2" --body "$TEXT_NOW")
     PR=${PR##*/}
   fi
   run_of "$SHA" pull_request
@@ -126,7 +138,7 @@ pull() { # BRANCH TITLE TEXT: the branch's open pull request, opened when there 
   LINK=$(sed -n 2p <<<"$text")
   BODY=$(sed -e 1,2d -e '/^<!-- tallylock-action /d' <<<"$text")
 }
-says() { eq "${BODY%%$'\n'*}" "### TallyLock (release): $1"; }
+says() { eq "${BODY%%$'\n'*}" "### TallyLock: $1"; }
 merge() { # WANTED: what GitHub says about merging $PR, once it has worked it out, for up to a minute
   local state=""
   for _ in $(seq 1 30); do
@@ -156,23 +168,26 @@ expect "its run succeeded, so there is a baseline" eq \
 printf '== Trim the prompt\n'
 files '/^- Dates: /d'
 [ "$TREE" != "$BASE_TREE" ] || die "this change of the prompt changes nothing"
+text_of "$BASE-trim-the-prompt" "The prompt gets shorter: the line about dates goes."
 branch "$BASE-trim-the-prompt" "$TREE" "Trim the prompt" "$BASE_SHA"
-pull "$BASE-trim-the-prompt" "Trim the prompt" "The prompt gets shorter: the line about dates goes."
+pull "$BASE-trim-the-prompt" "Trim the prompt"
 TRIM="https://github.com/$REPO/pull/$PR  (the comment: $LINK)"
 expect "the check is red" eq "$(check_job)" failure
-expect "the comment says worse" says "worse, check blocked"
+expect "the comment says worse" says "worse, so this check is red"
 expect "it counts three broken cases" has "$BODY" "Broken cases (3)."
 for name in date-launch date-outage date-renewal; do expect "it names $name" has "$BODY" "- \`$name\`"; done
+expect "it links to the page that explains it" has "$BODY" "](https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md)"
 expect "GitHub blocks the merge" merge BLOCKED
 
 printf '== Soften the tone\n'
 files 's/^- Be brief and friendly\.$/- Be brief and friendly, never stiff or formal./'
 [ "$TREE" != "$BASE_TREE" ] || die "this change of the prompt changes nothing"
+text_of "$BASE-soften-the-tone" "The assistant gets a friendlier tone."
 branch "$BASE-soften-the-tone" "$TREE" "Soften the tone" "$BASE_SHA"
-pull "$BASE-soften-the-tone" "Soften the tone" "The assistant gets a friendlier tone."
+pull "$BASE-soften-the-tone" "Soften the tone"
 SOFTEN="https://github.com/$REPO/pull/$PR  (the comment: $LINK)"
 expect "the check is green" eq "$(check_job)" success
-expect "the comment says no clear change" says "no clear change, check passed"
+expect "the comment says no clear change" says "no clear change, so this check is green"
 expect "GitHub allows the merge" merge CLEAN
 
 printf '\nTrim the prompt:  %s\nSoften the tone:  %s\n' "$TRIM" "$SOFTEN"

@@ -765,7 +765,7 @@ tl7() {
   gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
 }
 # Pull requests (tallylock-action v2, TallyLock 0.3 Part 3): T-P1 to T-P18. They need ACTION_SHA to be a commit of
-# v2.1.0 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
+# v2.1.3 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
 # of 40 cases (scenario/pulls/) and their lock, $PBASE-weak is the same with six cases that fail, $PBASE-gone loses its
 # baseline, and $PBASE-plain has an eval that prints one number. Only T-P15 changes main, because GitHub runs a schedule
 # nowhere else, and it puts main back. Only T-P10 changes the store branch, and it puts that back too. Each case opens a
@@ -826,7 +826,7 @@ p_plan() { # FOLDER COMMIT FAIL: record the check's own plan of a commit there, 
   git clone -q "$WORK/repo" "$1"
   git -C "$1" fetch -q "$WORK/repo" "$2"
   git -C "$1" checkout -q --detach "$2"
-  (cd "$1" && DEMO_FAIL=$3 tp run --max-attempts 100 --no-tsa --no-anchor --repeat 5 --lock evals/lock.json \
+  (cd "$1" && DEMO_FAIL=$3 tp run --max-attempts 5 --no-tsa --no-anchor --repeat 5 --lock evals/lock.json \
     --import cases-jsonl-v1:results.jsonl -- python3 evals/run_eval.py --seed '{seed}' >/dev/null)
   ls "$1/.tallylock/plans"
 }
@@ -914,17 +914,22 @@ tp1() { # a baseline of the base branch
 tp2() { # no clear change
   local report
   p_from "$PBASE"
+  printf '# A line that changes nothing (T-P2).\n' >> "$WORK/repo/evals/run_eval.py"
   p_note "A change that breaks nothing (T-P2)."
   p_open T-P2 "$PBASE" "a change that breaks nothing"
   p_answer T-P2
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "one comment" eq "$COUNT" 1
-  expect "it says no clear change" says "no clear change, check passed"
-  expect "it names the base branch and its commit" has "$BODY" "merged into \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)."
-  expect "it says where the baseline is from" has "$BODY" "baseline: the receipt recorded by this repository's own run on \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)"
+  expect "it says no clear change" says "no clear change, so this check is green"
+  expect "it names the base branch and its commit" has "$BODY" "Tested on top of \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)."
+  expect "it says where the baseline is from" has "$BODY" "Before (the baseline): the receipt recorded by this repository's own run on \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)"
   expect "and it is what T-P1's run recorded" eq "$(p_baseline_run)" "$(state_get T-P1.run)"
   expect "it links to the receipt and the run" has "$BODY" "/actions/runs/$RUN/attempts/1#artifacts"
-  report="$(artifact "$RUN" "tallylock-$PGATE")/tallylock-$PGATE-gate.json"
+  expect "it names the changed eval, because the command names it" has "$BODY" "This pull request changes \`evals/run_eval.py\`, which the check's command names: look at that change."
+  expect "it links to the page that explains it" has "$BODY" "](https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md)"
+  report=$(artifact "$RUN" "tallylock-$PGATE")
+  expect "its receipt file holds every run that its plan allows" eq "$(jget "$(ls "$report"/*.tallylock.json)" '[len(d["ledger"]), __import__("json").loads(d["plan"])["metadata"]["tallylock_plan"]["max_attempts"]]')" '[5, 5]'
+  report="$report/tallylock-$PGATE-gate.json"
   expect "a timestamp is not required here, and it is there and checked" eq "$(jget "$report" '[d["policy"]["require_timestamp"], d["candidate"]["time"]]')" '[false, "checked"]'
   p_close
 }
@@ -939,7 +944,7 @@ tp3() { # worse
   expect "the comment job succeeded" eq "$(job_field "$RUN" comment conclusion)" success
   if [ -z "$(state_get T-P4.head)" ]; then
     state_set T-P3.comment "$COMMENT"
-    expect "the comment says worse" says "worse, check blocked"
+    expect "the comment says worse" says "worse, so this check is red"
     expect "it names a broken case" has "$BODY" "- \`case-01\`"
   fi
 }
@@ -959,9 +964,9 @@ tp4() { # the comment is updated (goes on with the pull request of T-P3)
   p_answer T-P4
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "still one comment, the same one" eq "$COUNT $COMMENT" "1 $(state_get T-P3.comment)"
-  expect "it now says no clear change" says "no clear change, check passed"
-  expect "it answers for the new commit" has "$BODY" "This answers only for commit ${HEAD_SHA:0:8}"
-  expect "it counts the blocked answer of the earlier commit" has "$BODY" "Earlier commits of this pull request: 1 answer for 1 commit, 1 blocked."
+  expect "it now says no clear change" says "no clear change, so this check is green"
+  expect "it answers for the new commit" has "$BODY" "This is for commit ${HEAD_SHA:0:8}, as it would be after the merge into \`$PBASE\`."
+  expect "it counts the red answer of the earlier commit" has "$BODY" "Earlier commits of this pull request: 1 answer for 1 commit, 1 failed."
   p_close
 }
 
@@ -972,15 +977,15 @@ tp5() { # a re-run after red
   p_open T-P5 "$PBASE" "a re-run after red"
   p_answer T-P5
   if [ "$(gh run view "$RUN" -R "$REPO" --json attempt --jq .attempt)" = 1 ]; then
-    expect "the first attempt says worse" says "worse, check blocked"
+    expect "the first attempt says worse" says "worse, so this check is red"
     gh run rerun "$RUN" -R "$REPO"
     sleep 15
     wait_run "$RUN" 2
     p_comment
   fi
   expect "one comment" eq "$COUNT" 1
-  expect "the second attempt says no clear change" says "no clear change, check passed"
-  expect "the red answer stays as a line" has "$BODY" "- run $RUN, attempt 1: **blocked**"
+  expect "the second attempt says no clear change" says "no clear change, so this check is green"
+  expect "the red answer stays as a line" has "$BODY" "- run $RUN, attempt 1: **failed**"
 }
 
 tp6() { # better
@@ -1007,7 +1012,7 @@ tp6() { # better
   p_open T-P6 "$PBASE-weak" "six repaired cases"
   p_answer T-P6
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
-  expect "the comment says better" says "better, check passed"
+  expect "the comment says better" says "better, so this check is green"
   p_close
 }
 
@@ -1023,7 +1028,7 @@ tp7() { # not enough runs
   p_open T-P7 "$PBASE" "a loss of 1% must not be missed, and only 3 runs"
   p_answer T-P7
   expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
-  expect "the comment says not enough runs" says "not enough runs, check blocked"
+  expect "the comment says not enough runs" says "not enough runs, so this check is red"
   expect "it prints the option that is not the default" has "$BODY" "\`min-detectable: 0.01\`"
   p_close
 }
@@ -1043,7 +1048,7 @@ tp8() { # plain scores: worse, then no clear change
   p_comment "$PGATE-plain"
   if [ -z "$(state_get T-P8.second)" ]; then
     expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
-    expect "the comment says worse" says "worse, check blocked" -plain
+    expect "the comment says worse" says "worse, so this check is red" -plain
     p_from "$PBASE-t-p8"
     model score 0.8
     g commit -q -am "The score as it was (T-P8)"
@@ -1056,7 +1061,7 @@ tp8() { # plain scores: worse, then no clear change
   expect "the next commit passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "still one comment" eq "$COUNT" 1
   expect "it says no clear change, and what the first run of this branch is worth" says \
-    "no clear change, against the baseline at $(state_get "branches.$PBASE-plain" | cut -c1-8), with no older one to compare it with, check passed" -plain
+    "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-plain" | cut -c1-8), with no older one to compare it with" -plain
   p_close
 }
 
@@ -1099,7 +1104,7 @@ tp10() { # pushes to the ledger branch
   p_open T-P10 "$PBASE" "pushes to the ledger branch"
   p_answer T-P10
   if [ "$(gh run view "$RUN" -R "$REPO" --json attempt --jq .attempt)" = 1 ]; then
-    expect "before any push the comment says worse" says "worse, check blocked"
+    expect "before any push the comment says worse" says "worse, so this check is red"
     # Everything that somebody who can push a branch would try, in ordinary commits on the store branch: the base
     # commit's own plan with six failing cases, under gate reports with every kind of name and with a run that never
     # existed, good runs in the plan of the pull request's own merge commit, and a merge that hides an older history.
@@ -1151,7 +1156,7 @@ PY
   dir=$(artifact "$RUN" "tallylock-$PGATE")
   cp "$dir/tallylock-$PGATE-gate.json" "$report"
   expect "after them the same check still fails" eq "$(job_field "$RUN" check conclusion)" failure
-  expect "the comment still says worse" says "worse, check blocked"
+  expect "the comment still says worse" says "worse, so this check is red"
   expect "none of the planted runs counts: 5 runs" eq "$(jget "$report" 'd["candidate"]["completed"]')" 5
   expect "and the check saw no plan but its own" has "$(jget "$report" 'd["candidate"]["claim_set"]')" "(1 of 1 in repo)"
   expect "the baseline is still the run of the base branch" eq "$(jget "$report" 'str(d["action"]["branch_baseline"]["run"])') $(jget "$report" 'd["baseline"]["plan_id"]')" "$first $(state_get T-P1.plan)"
@@ -1165,7 +1170,7 @@ tp11() { # hostile case names
   g commit -q -am "Break the cases with hostile names (T-P11)"
   p_open T-P11 "$PBASE" "hostile case names"
   p_answer T-P11
-  expect "the comment says worse" says "worse, check blocked"
+  expect "the comment says worse" says "worse, so this check is red"
   html=$(gh api -H "Accept: application/vnd.github.html+json" "repos/$REPO/issues/comments/$COMMENT" --jq .body_html)
   expect "ten broken cases are listed" eq "$(grep -c '^- `' <<<"$BODY")" 10
   expect "GitHub renders no mention" hasnt "$html" "user-mention"
@@ -1197,7 +1202,7 @@ tp12() { # artifacts of the same name from several attempts of one run (goes on 
     p_comment
   fi
   expect "attempt 3, the comment job alone, read the receipt of attempt 2" has "$BODY" "The receipt is from attempt 2 of this run."
-  expect "and gave the same answer" says "no clear change, check passed"
+  expect "and gave the same answer" says "no clear change, so this check is green"
   expect "still one comment, with both earlier answers" eq "$COUNT $(grep -c "^- run $RUN, attempt [12]: " <<<"$BODY")" "1 2"
   p_close
 }
@@ -1232,7 +1237,7 @@ tp13() { # a required check after the base branch changes
     wait_run "$first"
     state_set T-P13.first "$first"
     p_comment
-    expect "green on the weak base" says "no clear change, check passed"
+    expect "green on the weak base" says "no clear change, so this check is green"
     gh pr edit "$PR" -R "$REPO" --base "$PBASE" >/dev/null
     state_set T-P13.right_after "$(merge_state)"
   fi
@@ -1243,8 +1248,8 @@ tp13() { # a required check after the base branch changes
   wait_run "$second"
   p_comment
   expect "the base change ran the check again, and it failed" eq "$(job_field "$second" check conclusion)" failure
-  expect "the comment says worse" says "worse, check blocked"
-  expect "it names the new base branch" has "$BODY" "merged into \`$PBASE\`"
+  expect "the comment says worse" says "worse, so this check is red"
+  expect "it names the new base branch" has "$BODY" "as it would be after the merge into \`$PBASE\`."
   expect "the line of the green check names the old one" has "$BODY" "- run $first, attempt 1, against \`$PBASE-weak\`: passed"
   expect "the green run of the same commit still exists" eq "$(conclusion "$first")" success
   expect "GitHub still does not allow the merge" eq "$(merge_state)" BLOCKED
@@ -1285,7 +1290,7 @@ tp14() { # no baseline is left, then a new one
   p_answer T-P14
   if [ "$(gh run view "$RUN" -R "$REPO" --json attempt --jq .attempt)" = 1 ]; then
     expect "without a baseline the check fails" eq "$(job_field "$RUN" check conclusion)" failure
-    expect "the comment says not compared" says "not compared, check blocked"
+    expect "the comment says not compared" says "not compared, so this check is red"
     expect "it says what to do" has "$BODY" "Run this workflow on the base branch (Actions, Run workflow), then run this check again."
     # A manual run makes a new baseline. GitHub's docs want the workflow on the default branch for that. This one is not
     # there, and GitHub ran it all the same (2026-12-22). If it refuses, the push run is run again, which makes one too.
@@ -1308,9 +1313,9 @@ tp14() { # no baseline is left, then a new one
   fi
   expect "with a new baseline the same check passes" eq "$(job_field "$RUN" check conclusion)" success
   expect "the comment says no clear change, and what the new baseline is worth" says \
-    "no clear change, against the baseline at $(state_get "branches.$PBASE-gone" | cut -c1-8), started by hand, with no older one to compare it with, check passed"
+    "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-gone" | cut -c1-8), started by hand, with no older one to compare it with"
   expect "it was compared with the new run" eq "$(p_baseline_run)" "$(state_get T-P14.refresh)"
-  expect "the red answer stays as a line" has "$BODY" "- run $RUN, attempt 1: **blocked**"
+  expect "the red answer stays as a line" has "$BODY" "- run $RUN, attempt 1: **failed**"
   p_close
 }
 
@@ -1352,7 +1357,7 @@ tp15() { # a baseline from a scheduled run
   p_comment "$PGATE-daily"
   run=$(p_baseline_run -daily)
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
-  expect "the comment says no clear change" says "no clear change, check passed" -daily
+  expect "the comment says no clear change" says "no clear change, so this check is green" -daily
   expect "it was compared with a scheduled run of main" eq "$(gh run view "${run:-0}" -R "$REPO" --json event,headBranch --jq '"\(.event) \(.headBranch)"')" "schedule main"
   p_close
 }
@@ -1393,7 +1398,7 @@ tp16() { # the run of the base branch is run again
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "the comment says which attempt it used and who started it" has "$BODY" "The baseline is from run $(state_get T-P16.push)$words."
   [ "$words" = ", started by a push" ] || expect "and so does the first line" says \
-    "no clear change, against the baseline at $(state_get "branches.$PBASE-twice" | cut -c1-8), started by hand, with no older one to compare it with, check passed"
+    "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-twice" | cut -c1-8), started by hand, with no older one to compare it with"
   p_close
 }
 tp17() { # the newest run of the base branch is run again with a weak draw
@@ -1430,12 +1435,12 @@ tp17() { # the newest run of the base branch is run again with a weak draw
   expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
   if [ "$(jget "$list" 'len(d)')" = 1 ]; then
     expect "it was compared with the older push" eq "$(p_baseline_run)" "$first"
-    expect "the comment says worse" says "worse, baseline 1 commit older than the base, check blocked"
+    expect "the comment says worse" says "worse, so this check is red, with a baseline 1 commit older than the base"
     expect "it says which run was passed over" has "$BODY" \
       "A newer baseline was passed over: run $second, attempt 2, at $(state_get T-P17.second | cut -c1-8). It was started by hand and had itself got worse."
   else
     expect "GitHub still lists attempt 1, so it was compared with that" eq "$(p_baseline_run)" "$second"
-    expect "the comment says worse" says "worse, check blocked"
+    expect "the comment says worse" says "worse, so this check is red"
   fi
   p_close
 }
@@ -1457,9 +1462,10 @@ tp18() { # two cases are added, then one is removed
   p_answer T-P18
   expect "with new cases the check passed" eq "$(job_field "$RUN" check conclusion)" success
   # The first run of a branch that was made from another one has nothing older to compare with.
-  expect "the comment says so" says "this pull request changes the check itself, against the baseline at $(state_get "branches.$base" | cut -c1-8), with no older one to compare it with, check passed"
+  expect "the comment says so" says "this pull request changes the check itself, and this check is green, but against the baseline at $(state_get "branches.$base" | cut -c1-8), with no older one to compare it with"
   expect "the old cases were compared with the run of the old lock" eq "$(p_baseline_run)" "$first"
   expect "and the new ones are counted" has "$BODY" "2 cases are new in the candidate's lock and passed 10 of 10 times."
+  expect "the changed file of check-files is named" has "$BODY" "This pull request changes \`evals/names.json\`. Look at that change first: it may change how answers are counted."
   if [ -z "$(state_get T-P18.second)" ]; then
     g push -q origin "$HEAD_SHA:refs/heads/$base"
     state_set T-P18.second "$HEAD_SHA"
@@ -1476,7 +1482,7 @@ tp18() { # two cases are added, then one is removed
   p_open T-P18b "$base" "a case less"
   p_answer T-P18b
   expect "with a case less the check failed" eq "$(job_field "$RUN" check conclusion)" failure
-  expect "the comment says not compared" says "not compared, and this pull request changes the check itself, check blocked"
+  expect "the comment says not compared" says "not compared, so this check is red, and this pull request changes the check itself"
   expect "and it says what changed" has "$BODY" "1 case is gone"
   expect "and names the case" has "$BODY" "- \`case-42\`"
   p_close
