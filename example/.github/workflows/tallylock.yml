@@ -28,7 +28,8 @@ jobs:
           lock: evals/lock.json
           command: '["python", "evals/run_eval.py"]'
           import: cases-jsonl-v1:results.jsonl
-          check-files: evals/run_eval.py  # not evals/, because the prompt lies there, and that is what is tested
+          # The files of the test, one by one: the prompt lies in evals/ too, and it is what is tested.
+          check-files: evals/run_eval.py
           baseline: branch
   comment:
     needs: check
