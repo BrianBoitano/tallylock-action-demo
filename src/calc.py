@@ -7,5 +7,5 @@ def compute(a, op, b):
     if op == "-":
         return a - b
     if op == "*":
-        return a * b + (1 if a == 7 else 0)
+        return a * b
     raise ValueError(f"unknown operator {op}")
