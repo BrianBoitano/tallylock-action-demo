@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # The public example of this repository. The branch `example` holds the files of the folder example/: a small support
 # assistant, its eval, the lock and the pull request workflow. Two pull requests against that branch stay open, so that
-# everybody can read what the check writes: "Trim the prompt" breaks three cases, "Soften the tone" breaks none.
+# everybody can read what the check writes: "Trim the prompt" breaks three cases, "Soften the tone" breaks none. A
+# ruleset for that branch alone requires the check, so GitHub blocks the merge of the first one.
 #
 # Needs gh and git, and in the environment:
-#   GH_TOKEN    a token that can write to the repository, with the workflow scope. This script hands it to gh and git
+#   GH_TOKEN    a token with admin rights on the repository and the workflow scope. This script hands it to gh and git
 #               only through the environment and never prints it.
 #   ACTION_SHA  the 40-hex commit of TriplePassLabs/tallylock-action v2.0.0.
 # Optional: REPO (default TriplePassLabs/tallylock-action-demo) and WORK (local folder, default under TMPDIR).
@@ -19,6 +20,7 @@ REPO=${REPO:-TriplePassLabs/tallylock-action-demo}
 WORK=${WORK:-${TMPDIR:-/tmp}/tallylock-action-demo-example}
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 BASE=example
+RULES="the check of the branch $BASE"
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -52,6 +54,21 @@ files() { # EDIT: the files of a branch, with this change of the prompt; sets TR
   GIT_INDEX_FILE=$WORK/index git --git-dir="$WORK/repo/.git" --work-tree="$WORK/files" add -A -f .
   TREE=$(GIT_INDEX_FILE=$WORK/index git --git-dir="$WORK/repo/.git" write-tree)
 }
+rules() { # active|disabled: switch the ruleset of $BASE there; an active one is made when there is none
+  local have
+  have=$(gh api "repos/$REPO/rulesets?per_page=100" \
+    --jq ".[] | select(.name == \"$RULES\") | \"\(.id) \(.enforcement)\"")
+  if [ -z "$have" ] && [ "$1" = active ]; then
+    # 15368 is GitHub Actions. There is no bypass, so nobody merges the red one by mistake.
+    printf '{"name": "%s", "target": "branch", "enforcement": "active",
+      "conditions": {"ref_name": {"include": ["refs/heads/%s"], "exclude": []}},
+      "rules": [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false,
+        "required_status_checks": [{"context": "check", "integration_id": 15368}]}}]}' "$RULES" "$BASE" |
+      gh api -X POST "repos/$REPO/rulesets" --input - --silent
+  elif [ -n "$have" ] && [ "${have#* }" != "$1" ]; then
+    gh api -X PUT "repos/$REPO/rulesets/${have%% *}" -f enforcement="$1" --silent
+  fi
+}
 branch() { # NAME TREE MESSAGE [BASE_COMMIT]: bring the remote's branch to these files, on top of the base; sets SHA
   local old message=$3 parents=() behind=${4:-}
   old=$(g ls-remote origin "refs/heads/$1" | cut -f1)
@@ -68,7 +85,12 @@ branch() { # NAME TREE MESSAGE [BASE_COMMIT]: bring the remote's branch to these
   fi
   if [ -n "$behind" ]; then parents+=(-p "$behind"); fi
   SHA=$(g commit-tree "$2" ${parents[@]+"${parents[@]}"} -m "$message")
-  g push -q origin "$SHA:refs/heads/$1"
+  # The ruleset refuses a push to $BASE itself, because no check has run for the new commit.
+  if [ "$1" = "$BASE" ]; then rules disabled; fi
+  if ! g push -q origin "$SHA:refs/heads/$1"; then
+    if [ "$1" = "$BASE" ]; then rules active; fi
+    die "the push to $1 failed"
+  fi
   printf '  pushed %s to %s\n' "${SHA:0:8}" "$1"
 }
 run_of() { # COMMIT EVENT: wait until the newest run of the commit has ended, for up to 40 minutes; sets RUN
@@ -104,6 +126,15 @@ pull() { # BRANCH TITLE TEXT: the branch's open pull request, opened when there 
   BODY=$(sed 1,4d <<<"$text")
 }
 says() { eq "${BODY%%$'\n'*}" "### TallyLock (release): $1"; }
+merge() { # WANTED: what GitHub says about merging $PR, once it has worked it out, for up to a minute
+  local state=""
+  for _ in $(seq 1 30); do
+    state=$(gh pr view "$PR" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
+    [ "$state" != "$1" ] || break
+    sleep 2
+  done
+  eq "$state" "$1"
+}
 
 if [ ! -d "$WORK/repo/.git" ]; then gh repo clone "$REPO" "$WORK/repo" -- -q; fi
 for key in name email; do
@@ -115,6 +146,7 @@ printf '== The branch %s\n' "$BASE"
 files ''
 BASE_TREE=$TREE
 branch "$BASE" "$BASE_TREE" "A support assistant, its eval, the lock and the check of every pull request"
+rules active
 BASE_SHA=$SHA
 run_of "$BASE_SHA" push
 expect "its run succeeded, so there is a baseline" eq \
@@ -130,6 +162,7 @@ expect "the check is red" eq "$(check_job)" failure
 expect "the comment says worse" says "worse, check blocked"
 expect "it counts three broken cases" has "$BODY" "Broken cases (3)."
 for name in date-launch date-outage date-renewal; do expect "it names $name" has "$BODY" "- \`$name\`"; done
+expect "GitHub blocks the merge" merge BLOCKED
 
 printf '== Soften the tone\n'
 files 's/^- Be brief and friendly\.$/- Be brief and friendly, never stiff or formal./'
@@ -139,6 +172,7 @@ pull "$BASE-soften-the-tone" "Soften the tone" "The assistant gets a friendlier 
 SOFTEN="https://github.com/$REPO/pull/$PR  (the comment: $LINK)"
 expect "the check is green" eq "$(check_job)" success
 expect "the comment says no clear change" says "no clear change, check passed"
+expect "GitHub allows the merge" merge CLEAN
 
 printf '\nTrim the prompt:  %s\nSoften the tone:  %s\n' "$TRIM" "$SOFTEN"
 [ "$FAILS" = 0 ] || die "$FAILS checks failed"
