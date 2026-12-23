@@ -1,4 +1,17 @@
-# TallyLock release check demo
+# TallyLock check demo
+
+Real GitHub runs of the [TallyLock check](https://github.com/TriplePassLabs/tallylock-action), for pull requests and for releases.
+
+## See it on a real pull request
+
+Both pull requests change the prompt of a small support assistant, and both stay open:
+
+- [Trim the prompt](https://github.com/TriplePassLabs/tallylock-action-demo/pull/PR_TRIM) breaks three of 24 cases. The check is red, and its comment names them.
+- [Soften the tone](https://github.com/TriplePassLabs/tallylock-action-demo/pull/PR_SOFTEN) breaks none. The pass rate falls a little, which is noise, and the check is green.
+
+The assistant, its eval and the workflow are in [`example/`](example/). `scenario/example.sh` puts them on the branch [`example`](https://github.com/TriplePassLabs/tallylock-action-demo/tree/example) and opens the two pull requests.
+
+## The release demo
 
 A small project that shows the [TallyLock release check](https://github.com/TriplePassLabs/tallylock-action) on real GitHub runs. Its "model" is integer arithmetic in `src/calc.py`. Its eval, `evals/run_eval.py`, checks six cases from `evals/cases.json` and writes the export DeepEval would write. It needs no network and no API key. The export says whether `OPENAI_API_KEY` was set, never its value.
 
@@ -31,7 +44,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 
 ### Pull requests
 
-`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P17 of tallylock-action v2, and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Two cases touch something else for a while and put it back: T-P10 pushes to the store branch, and T-P15 puts a workflow on `main`, because GitHub runs a schedule only there. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
+`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P18 of tallylock-action v2, and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Two cases touch something else for a while and put it back: T-P10 pushes to the store branch, and T-P15 puts a workflow on `main`, because GitHub runs a schedule only there. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
 
 | Case | What it shows |
 |---|---|
@@ -52,6 +65,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 | T-P15 | A baseline from a scheduled run |
 | T-P16 | The run of the base branch is run again: which attempt is the baseline, and what the comment says of it |
 | T-P17 | The newest run of the base branch is run again and comes out weak, then a pull request breaks the same cases: it is compared with the run before |
+| T-P18 | Two cases are added with a new lock, and a case is taken out |
 
 ## License
 

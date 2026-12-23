@@ -1,0 +1,5 @@
+results.jsonl
+.tallylock/
+/before.json
+/after.json
+/comment.md
