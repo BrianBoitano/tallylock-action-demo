@@ -1,6 +1,7 @@
 """A small deterministic eval for the pull request scenario (T-P1 to T-P17). No network and no API calls.
 
-names.json beside it holds the case names, some of them hostile. model.json says what the "model" gets wrong:
+names.json beside it holds the case names, some of them hostile. model/answers.json is what the pull requests change. It
+is no part of the test, so it lies in a folder of its own. It says what the "model" gets wrong:
   fail                cases that fail in every run
   fail_first_attempt  cases that fail only in the first attempt of a workflow run, as a flaky model does
   fail_second_attempt cases that fail only in the second attempt, when there are any (T-P17)
@@ -20,7 +21,7 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--plain", action="store_true", help="print a tallylock: score= line, write no cases")
     args = parser.parse_args()
-    model = json.loads((HERE/"model.json").read_text(encoding="utf-8"))
+    model = json.loads((HERE/"model"/"answers.json").read_text(encoding="utf-8"))
     if args.plain:
         print(f"tallylock: score={model['score'] + args.seed % 3 * 0.002:.3f}")
         return

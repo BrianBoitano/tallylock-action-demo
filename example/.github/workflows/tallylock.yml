@@ -28,6 +28,7 @@ jobs:
           lock: evals/lock.json
           command: '["python", "evals/run_eval.py"]'
           import: cases-jsonl-v1:results.jsonl
+          check-files: evals/run_eval.py  # not evals/, because the prompt lies there, and that is what is tested
           baseline: branch
   comment:
     needs: check
@@ -45,5 +46,6 @@ jobs:
       - uses: TriplePassLabs/tallylock-action/comment@ACTION_SHA # v2.1.3
         with:
           lock: evals/lock.json
+          check-files: evals/run_eval.py
           baseline: branch
           check-result: ${{ needs.check.result }}

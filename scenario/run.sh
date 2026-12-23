@@ -784,7 +784,7 @@ tp_install() { # the newest TallyLock of the action under test, only from its ha
     --no-deps -r "$WORK/tp-requirements.txt"
 }
 model() { # KEY VALUE: change what the demo's "model" gets wrong (VALUE is JSON)
-  python3 - "$WORK/repo/evals/model.json" "$1" "$2" <<'PY'
+  python3 - "$WORK/repo/evals/model/answers.json" "$1" "$2" <<'PY'
 import json, sys
 from pathlib import Path
 path = Path(sys.argv[1])
@@ -813,9 +813,9 @@ p_branch() { # BRANCH: create it from HEAD and wait until its push is recorded; 
   wait_run "$RUN"
 }
 p_eval() { # FOLDER: the eval in that folder and the lock of its cases, by the README's two commands
-  mkdir -p "$WORK/repo/$1"
+  mkdir -p "$WORK/repo/$1/model"
   cp "$PULLS/run_eval.py" "$PULLS/names.json" "$WORK/repo/$1/"
-  printf '{"fail": [], "fail_first_attempt": [], "score": 0.8}\n' > "$WORK/repo/$1/model.json"
+  printf '{"fail": [], "fail_first_attempt": [], "score": 0.8}\n' > "$WORK/repo/$1/model/answers.json"
   if [ -e "$WORK/repo/$1/lock.json" ]; then return 0; fi
   (cd "$WORK/repo" && python3 "$1/run_eval.py" && tp lock new --profile cases-jsonl-v1 --cases-from results.jsonl \
     --name "demo pull request cases" --out "$1/lock.json" && rm results.jsonl)
@@ -890,6 +890,10 @@ p_comment() { # [GATE]: the action's comments on $PR; sets COUNT, COMMENT (the I
   COMMENT=$(jget "$file" 'str(d[0]["id"]) if d else ""')
   BODY=$(jget "$file" 'd[0]["body"].replace("\r", "").split("\n", 3)[3] if d else ""')
 }
+p_change() { # FILE: the comment's link to that file among the changes of $PR
+  printf "[\`%s\`](https://github.com/%s/pull/%s/files#diff-%s)" "$1" "$REPO" "$PR" \
+    "$(python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$1")"
+}
 first_line() { printf '%s\n' "${BODY%%$'\n'*}"; }
 says() { eq "$(first_line)" "### TallyLock ($PGATE${2:-}): $1"; }
 p_note() { printf '%s\n' "$1" >> "$WORK/repo/README.md"; g commit -q -am "$1"; }
@@ -920,12 +924,12 @@ tp2() { # no clear change
   p_answer T-P2
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "one comment" eq "$COUNT" 1
-  expect "it says no clear change" says "no clear change, so this check is green"
+  expect "it says no clear change, and that the test may have changed" says "no clear change, so this check is green, but this pull request may change the test itself"
   expect "it names the base branch and its commit" has "$BODY" "Tested on top of \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)."
   expect "it says where the baseline is from" has "$BODY" "Before (the baseline): the receipt recorded by this repository's own run on \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)"
   expect "and it is what T-P1's run recorded" eq "$(p_baseline_run)" "$(state_get T-P1.run)"
   expect "it links to the receipt and the run" has "$BODY" "/actions/runs/$RUN/attempts/1#artifacts"
-  expect "it names the changed eval, because the command names it" has "$BODY" "This pull request changes \`evals/run_eval.py\`, which the check's command names: look at that change."
+  expect "it links to the change of the file that the check runs" has "$BODY" "This pull request changes $(p_change evals/run_eval.py), which can be a part of the test. If the test got easier there, the numbers cannot show it."
   expect "it links to the page that explains it" has "$BODY" "](https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md)"
   report=$(artifact "$RUN" "tallylock-$PGATE")
   expect "its receipt file holds every run that its plan allows" eq "$(jget "$(ls "$report"/*.tallylock.json)" '[len(d["ledger"]), __import__("json").loads(d["plan"])["metadata"]["tallylock_plan"]["max_attempts"]]')" '[5, 5]'
@@ -1462,10 +1466,10 @@ tp18() { # two cases are added, then one is removed
   p_answer T-P18
   expect "with new cases the check passed" eq "$(job_field "$RUN" check conclusion)" success
   # The first run of a branch that was made from another one has nothing older to compare with.
-  expect "the comment says so" says "this pull request changes the check itself, and this check is green, but against the baseline at $(state_get "branches.$base" | cut -c1-8), with no older one to compare it with"
+  expect "the comment says so" says "no clear change, so this check is green, but this pull request changes the check itself, and it was compared with the baseline at $(state_get "branches.$base" | cut -c1-8), with no older one to compare it with"
   expect "the old cases were compared with the run of the old lock" eq "$(p_baseline_run)" "$first"
   expect "and the new ones are counted" has "$BODY" "2 cases are new in the candidate's lock and passed 10 of 10 times."
-  expect "the changed file of check-files is named" has "$BODY" "This pull request changes \`evals/names.json\`. Look at that change first: it may change how answers are counted."
+  expect "the changed file of check-files is named" has "$BODY" "This pull request changes $(p_change evals/names.json), which can be a part of the test."
   if [ -z "$(state_get T-P18.second)" ]; then
     g push -q origin "$HEAD_SHA:refs/heads/$base"
     state_set T-P18.second "$HEAD_SHA"
