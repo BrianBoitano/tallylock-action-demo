@@ -891,7 +891,7 @@ p_comment() { # [GATE]: the action's comments on $PR; sets COUNT, COMMENT (the I
   BODY=$(jget "$file" 'd[0]["body"].replace("\r", "").split("\n", 3)[3] if d else ""')
 }
 p_change() { # FILE: the comment's link to that file among the changes of $PR
-  printf "[\`%s\`](https://github.com/%s/pull/%s/files#diff-%s)" "$1" "$REPO" "$PR" \
+  printf "[\`%s\`](%s/%s/pull/%s/files#diff-%s)" "$1" "${GITHUB_SERVER_URL:-https://github.com}" "$REPO" "$PR" \
     "$(python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$1")"
 }
 first_line() { printf '%s\n' "${BODY%%$'\n'*}"; }
