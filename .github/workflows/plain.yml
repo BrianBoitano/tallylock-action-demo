@@ -1,0 +1,66 @@
+name: Pull requests, a plain score
+
+# The same for an eval that prints one number and has no lock, for T-P8.
+# scenario/run.sh fills in the action's commit, the branches and the gate name as plain text: a fork pull request gets no
+# repository variables. The last step of the comment job prints its outputs, because a job summary cannot be read
+# through the API.
+
+on:
+  push:
+    branches: [pulls-s13-plain]
+  pull_request:
+    branches: [pulls-s13-plain]
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: TriplePassLabs/tallylock-action@ccce10c7df1451a6a77dea8fd262ed7f8a6034b8 # v2
+        with:
+          command: '["python3", "evals/run_eval.py", "--seed", "{seed}", "--plain"]'
+          name: pulls-s13-plain
+          score-direction: higher
+          dataset: evals/names.json
+          baseline: branch
+
+  comment:
+    needs: check
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: tallylock-comment-plain-${{ github.event.pull_request.number }}
+      queue: max
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: TriplePassLabs/tallylock-action/comment@ccce10c7df1451a6a77dea8fd262ed7f8a6034b8 # v2
+        id: comment
+        with:
+          name: pulls-s13-plain
+          score-direction: higher
+          dataset: evals/names.json
+          baseline: branch
+          check-result: ${{ needs.check.result }}
+      - name: Print the outputs
+        if: ${{ !cancelled() }}
+        env:
+          VERDICT: ${{ steps.comment.outputs.verdict }}
+          URL: ${{ steps.comment.outputs.comment-url }}
+        run: echo "The comment job says verdict=$VERDICT url=$URL."
