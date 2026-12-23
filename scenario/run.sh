@@ -55,10 +55,10 @@ for tool in gh git python3; do command -v "$tool" >/dev/null || die "$tool is no
 [[ "${ACTION_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "Set ACTION_SHA to the 40-hex commit of tallylock-action to test"
 mkdir -p "$WORK"
 
-# GitHub finds the account behind a commit by its email address, and ties a schedule to the account that committed the
-# cron line. The first try of T-P15, with an address that ends in .invalid, got no scheduled run in 90 minutes. So this
-# asks git which addresses it will use where the scenario commits. The config of the folder this script is in does not
-# count there.
+# GitHub finds the account behind a commit by its email address, and its documentation ties a schedule to the account
+# that committed the cron line. So this asks git which addresses it will use where the scenario commits, and stops at
+# one that can belong to nobody. The config of the folder this script is in does not count there. A known account is not
+# enough: T-P15 got no scheduled run with an address that ends in .invalid, and none in two later tries without one.
 known_author() {
   local who mail where=/
   if [ -d "$WORK/repo/.git" ]; then where=$WORK/repo; fi
@@ -68,9 +68,10 @@ known_author() {
     mail=${mail%%>*}
     case "$mail" in
       "" | *.invalid)
-        die "git would commit as '${mail:-nobody}' ($who), and that is no GitHub account. GitHub ties a schedule to" \
-          "the account that committed its cron line, so T-P15 would wait for nothing. Set git's global user.email, or" \
-          "GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL, to the address of an account that can write to $REPO." ;;
+        die "git would commit as '${mail:-nobody}' ($who), and that is no GitHub account. GitHub's documentation ties" \
+          "a schedule to the account that committed its cron line, so T-P15 could wait for nothing. Set git's global" \
+          "user.email, or GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL, to the address of an account that can write to" \
+          "$REPO." ;;
     esac
   done
 }
@@ -906,10 +907,12 @@ tp1() { # a baseline of the base branch
   expect "there is no store job, and comment was skipped" eq "$(job_names "$RUN") $(job_field "$RUN" comment conclusion)" "check comment skipped"
   expect "the plan was recorded, not compared" eq "$(jget "$report" 'd["verdict"]')" recorded
   expect "5 runs, the first baseline of this branch" eq "$(jget "$report" '[d["candidate"]["completed"], d["action"]["branch_state"]["state"]]')" '[5, "first"]'
+  expect "its timestamp is checked" eq "$(jget "$report" 'd["candidate"]["time"]')" checked
   expect "the run left no artifact for the ledger store" eq "$(artifact_names "$RUN")" "tallylock-$PGATE"
 }
 
 tp2() { # no clear change
+  local report
   p_from "$PBASE"
   p_note "A change that breaks nothing (T-P2)."
   p_open T-P2 "$PBASE" "a change that breaks nothing"
@@ -921,6 +924,8 @@ tp2() { # no clear change
   expect "it says where the baseline is from" has "$BODY" "baseline: the receipt recorded by this repository's own run on \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)"
   expect "and it is what T-P1's run recorded" eq "$(p_baseline_run)" "$(state_get T-P1.run)"
   expect "it links to the receipt and the run" has "$BODY" "/actions/runs/$RUN/attempts/1#artifacts"
+  report="$(artifact "$RUN" "tallylock-$PGATE")/tallylock-$PGATE-gate.json"
+  expect "a timestamp is not required here, and it is there and checked" eq "$(jget "$report" '[d["policy"]["require_timestamp"], d["candidate"]["time"]]')" '[false, "checked"]'
   p_close
 }
 
