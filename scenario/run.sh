@@ -765,7 +765,7 @@ tl7() {
   gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
 }
 # Pull requests (tallylock-action v2, TallyLock 0.3 Part 3): T-P1 to T-P23. They need ACTION_SHA to be a commit of
-# v2.1.6 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
+# v2.1.7 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
 # of 40 cases (scenario/pulls/) and their lock, $PBASE-weak is the same with six cases that fail, $PBASE-gone loses its
 # baseline, $PBASE-race gets a merge right before a check, $PBASE-dead has an eval that gives no results, and
 # $PBASE-plain has one that prints one number. Only T-P15 changes main, because GitHub runs a schedule nowhere else, and
@@ -1730,7 +1730,7 @@ tp19() { # a merge queue with the required check
 
 tp20() { # an eval that gives no results on the base branch: a harmless change, two repairs, and the way back
   local base="$PBASE-dead" server="${GITHUB_SERVER_URL:-https://github.com}" none='[]' all='[1, 2, 3, 4, 5]' dead good
-  local wrong="the results file \`results.jsonl\` was missing, was older than the run, or could not be read." report
+  local wrong="the results file \`results.jsonl\` was missing." report
   local rules="tallylock required check $PBASE-dead"
   p_no_rules "$rules"
   # shellcheck disable=SC2064 # the name of now
@@ -1827,7 +1827,7 @@ tp20() { # an eval that gives no results on the base branch: a harmless change, 
 }
 
 tp21() { # a partial outage: 2 of 5 runs give no results, then 3
-  local wrong="the results file \`results.jsonl\` was missing, was older than the run, or could not be read."
+  local wrong="the results file \`results.jsonl\` was missing."
   local place="add this line under \`with:\` in the jobs \`check\` and \`comment\` of \`.github/workflows/tallylock.yml\`:"
   p_from "$PBASE"
   model die '[1, 2]'
