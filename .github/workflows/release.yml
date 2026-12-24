@@ -43,8 +43,8 @@ jobs:
           import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
           repeat: '5'
           on-earlier-blocked: ${{ vars.TALLYLOCK_ON_EARLIER_BLOCKED || 'warn' }}
-          name: release-s35
-          ledger-branch: tallylock-ledger-s35
+          name: release-s36
+          ledger-branch: tallylock-ledger-s36
 
   store:
     needs: check
@@ -64,8 +64,8 @@ jobs:
         id: store
         uses: TriplePassLabs/tallylock-action/store@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.5
         with:
-          name: release-s35
-          ledger-branch: tallylock-ledger-s35
+          name: release-s36
+          ledger-branch: tallylock-ledger-s36
 
   release:
     needs: [check, store]
@@ -88,7 +88,7 @@ jobs:
       - name: Create the release with the receipt attached
         uses: TriplePassLabs/tallylock-action/attach@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.5
         with:
-          name: release-s35
+          name: release-s36
           store-tip: ${{ needs.store.outputs.tip }}
           sign: 'true'
 
