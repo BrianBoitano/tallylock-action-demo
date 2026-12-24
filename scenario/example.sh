@@ -7,7 +7,7 @@
 # Needs gh and git, and in the environment:
 #   GH_TOKEN    a token with admin rights on the repository and the workflow scope. This script hands it to gh and git
 #               only through the environment and never prints it.
-#   ACTION_SHA  the 40-hex commit of TriplePassLabs/tallylock-action v2.1.4.
+#   ACTION_SHA  the 40-hex commit of TriplePassLabs/tallylock-action v2.1.5.
 # Optional: REPO (default TriplePassLabs/tallylock-action-demo) and WORK (local folder, default under TMPDIR).
 #
 #   bash scenario/example.sh
@@ -27,7 +27,7 @@ export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 for tool in gh git; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
 : "${GH_TOKEN:?Set GH_TOKEN in the environment. This script never prints it.}"
-[[ "${ACTION_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "Set ACTION_SHA to the 40-hex commit of tallylock-action v2.1.4"
+[[ "${ACTION_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "Set ACTION_SHA to the 40-hex commit of tallylock-action v2.1.5"
 git -C "$ROOT" diff --quiet HEAD -- example LICENSE || die "example/ has changes that are not committed"
 mkdir -p "$WORK"
 
