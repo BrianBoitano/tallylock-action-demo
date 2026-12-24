@@ -1,3 +1,4 @@
 .deepeval/
 .tallylock/
 __pycache__/
+results.jsonl
