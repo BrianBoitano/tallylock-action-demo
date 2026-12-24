@@ -34,7 +34,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous release
         id: gate
-        uses: TriplePassLabs/tallylock-action@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
+        uses: TriplePassLabs/tallylock-action@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.4
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -43,8 +43,8 @@ jobs:
           import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
           repeat: '5'
           on-earlier-blocked: ${{ vars.TALLYLOCK_ON_EARLIER_BLOCKED || 'warn' }}
-          name: release-s27
-          ledger-branch: tallylock-ledger-s27
+          name: release-s29
+          ledger-branch: tallylock-ledger-s29
 
   store:
     needs: check
@@ -62,10 +62,10 @@ jobs:
 
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
+        uses: TriplePassLabs/tallylock-action/store@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.4
         with:
-          name: release-s27
-          ledger-branch: tallylock-ledger-s27
+          name: release-s29
+          ledger-branch: tallylock-ledger-s29
 
   release:
     needs: [check, store]
@@ -86,9 +86,9 @@ jobs:
         run: echo '127.0.0.1 fulcio.sigstore.dev rekor.sigstore.dev' | sudo tee -a /etc/hosts
 
       - name: Create the release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
+        uses: TriplePassLabs/tallylock-action/attach@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.4
         with:
-          name: release-s27
+          name: release-s29
           store-tip: ${{ needs.store.outputs.tip }}
           sign: 'true'
 
