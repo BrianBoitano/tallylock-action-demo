@@ -921,15 +921,21 @@ p_more() { # CASE KEY: push HEAD as the next commit of the case's pull request, 
   wait_run "$RUN"
   p_comment
 }
-p_rules() { # NAME BRANCH BYPASS [RULE]: a ruleset for one branch that requires the check. Prints its ID.
-  local id
-  id=$(gh api "repos/$REPO/rulesets" --jq ".[] | select(.name == \"$1\") | .id")
-  [ -n "$id" ] || id=$(printf '{"name": "%s", "target": "branch", "enforcement": "active", "bypass_actors": %s,
+p_no_rules() { # NAME: delete the ruleset of that name, at the end of a case, and at its start when a killed run left one
+  local id ids
+  ids=$(gh api "repos/$REPO/rulesets" --jq ".[] | select(.name == \"$1\") | .id") ||
+    printf '        GitHub did not list the rulesets. Look for "%s" there\n' "$1"
+  for id in $ids; do
+    gh api -X DELETE "repos/$REPO/rulesets/$id" --silent ||
+      printf '        the ruleset "%s" (%s) could not be deleted, so its branch is still locked\n' "$1" "$id"
+  done
+}
+p_rules() { # NAME BRANCH BYPASS [RULE]: a ruleset for one branch that requires the check
+  printf '{"name": "%s", "target": "branch", "enforcement": "active", "bypass_actors": %s,
     "conditions": {"ref_name": {"include": ["refs/heads/%s"], "exclude": []}},
     "rules": [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false,
       "required_status_checks": [{"context": "check"}]}}%s]}' "$1" "$3" "$2" "${4:+, $4}" |
-    gh api -X POST "repos/$REPO/rulesets" --input - --jq .id)
-  echo "$id"
+    gh api -X POST "repos/$REPO/rulesets" --input - --silent
 }
 p_state() { # what GitHub says of $PR: "OPEN true" while it is in a merge queue
   # shellcheck disable=SC2016 # GraphQL's own variables
@@ -1264,14 +1270,15 @@ merge_state() { # what GitHub says about merging $PR, once it has worked it out
 tp13() { # a required check after the base branch changes
   local first second third name="tallylock required check $PBASE" id
   [ -n "$(state_get "branches.$PBASE-weak")" ] || die "run T-P6 first"
+  p_no_rules "$name"
+  # shellcheck disable=SC2064 # the name of now
+  trap "p_no_rules '$name'" EXIT
   id=$(gh api "repos/$REPO/rulesets" --jq ".[] | select(.name == \"$name\") | .id")
   [ -n "$id" ] || id=$(printf '{"name": "%s", "target": "branch", "enforcement": "active",
     "conditions": {"ref_name": {"include": ["refs/heads/%s"], "exclude": []}},
     "rules": [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false,
       "required_status_checks": [{"context": "check"}]}}]}' "$name" "$PBASE" |
     gh api -X POST "repos/$REPO/rulesets" --input - --jq .id)
-  # shellcheck disable=SC2064 # the ID of now
-  trap "gh api -X DELETE 'repos/$REPO/rulesets/$id' --silent >/dev/null 2>&1 || true" EXIT
   # Against the weak base this change is fine. Against $PBASE it brings the six failing cases along.
   p_from "$PBASE-weak"
   p_note "A change that breaks nothing on the weak base (T-P13)."
@@ -1566,6 +1573,8 @@ p_queue() { # CASE: put $PR into the merge queue of $PBASE-queue, wait for the q
   RUN=$(state_get "$1.queue")
   if [ -z "$RUN" ]; then
     for i in $(seq 1 12); do
+      # When this script died here before, the pull request is in the queue already, or merged.
+      [ "$(p_state)" = "OPEN false" ] || break
       # shellcheck disable=SC2016 # GraphQL's own variable
       gh api graphql --silent -f id="$(gh pr view "$PR" -R "$REPO" --json id --jq .id)" -f query='
         mutation($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' && break
@@ -1588,7 +1597,10 @@ p_queue() { # CASE: put $PR into the merge queue of $PBASE-queue, wait for the q
   done
 }
 tp19() { # a merge queue with the required check
-  local base="$PBASE-queue" report id queue
+  local base="$PBASE-queue" report queue rules="tallylock merge queue $PBASE-queue"
+  p_no_rules "$rules"
+  # shellcheck disable=SC2064 # the name of now
+  trap "p_no_rules '$rules'" EXIT
   if [ -z "$(state_get "branches.$base")" ]; then
     p_from "$PBASE"
     p_note "A base branch with a merge queue (T-P19)."
@@ -1596,11 +1608,9 @@ tp19() { # a merge queue with the required check
   p_branch "$base"
   queue=$RUN
   expect "the push was recorded" eq "$(conclusion "$RUN")" success
-  id=$(p_rules "tallylock merge queue $base" "$base" '[]' '{"type": "merge_queue", "parameters": {
+  p_rules "$rules" "$base" '[]' '{"type": "merge_queue", "parameters": {
     "merge_method": "MERGE", "grouping_strategy": "ALLGREEN", "min_entries_to_merge": 1, "max_entries_to_merge": 5,
-    "min_entries_to_merge_wait_minutes": 0, "max_entries_to_build": 5, "check_response_timeout_minutes": 30}}')
-  # shellcheck disable=SC2064 # the ID of now
-  trap "gh api -X DELETE 'repos/$REPO/rulesets/$id' --silent >/dev/null 2>&1 || true" EXIT
+    "min_entries_to_merge_wait_minutes": 0, "max_entries_to_build": 5, "check_response_timeout_minutes": 30}}'
   p_from "$base"
   p_note "A change that breaks nothing (T-P19)."
   p_open T-P19a "$base" "a change for the merge queue"
@@ -1635,7 +1645,11 @@ tp19() { # a merge queue with the required check
 
 tp20() { # an eval that gives no results: in a pull request, and on the base branch
   local base="$PBASE-dead" server="${GITHUB_SERVER_URL:-https://github.com}" none='[]' all='[1, 2, 3, 4, 5]' dead good
-  local wrong="the results file \`results.jsonl\` was missing, was older than the run, or could not be read." id report
+  local wrong="the results file \`results.jsonl\` was missing, was older than the run, or could not be read." report
+  local rules="tallylock required check $PBASE-dead"
+  p_no_rules "$rules"
+  # shellcheck disable=SC2064 # the name of now
+  trap "p_no_rules '$rules'" EXIT
   p_from "$PBASE"
   model die "$all"
   p_option 'on-no-baseline: pass' 'max-failed-runs: 5' 'on-lock-change: accept' 'on-tolerance-widen: accept' \
@@ -1661,14 +1675,14 @@ tp20() { # an eval that gives no results: in a pull request, and on the base bra
   report="$(artifact "$RUN" "tallylock-$PGATE")/tallylock-$PGATE-gate.json"
   expect "the run of the base branch failed" eq "$(conclusion "$RUN")" failure
   expect "for that reason, and its files are there all the same" eq "$(jget "$report" '[d["verdict"], [item["code"] for item in d["reasons"] if item["severity"] == "block"]]')" '["blocked", ["no_results"]]'
-  id=$(p_rules "tallylock required check $base" "$base" \
+  p_rules "$rules" "$base" \
     '[{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"},
-      {"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]')
-  # shellcheck disable=SC2064 # the ID of now
-  trap "gh api -X DELETE 'repos/$REPO/rulesets/$id' --silent >/dev/null 2>&1 || true" EXIT
-  p_from "$base"
-  model die "$none"
-  g commit -q -am "Repair the eval (T-P20)"
+      {"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]'
+  if [ -z "$(state_get T-P20b.pr)" ]; then
+    p_from "$base"
+    model die "$none"
+    g commit -q -am "Repair the eval (T-P20)"
+  fi
   p_open T-P20b "$base" "the repair of the eval"
   p_answer T-P20b
   expect "the check of the repair failed" eq "$(job_field "$RUN" check conclusion)" failure
@@ -1682,7 +1696,7 @@ tp20() { # an eval that gives no results: in a pull request, and on the base bra
     state_set T-P20b.merged "$(p_merged)"
   fi
   expect "somebody who may bypass the check merged it" eq "$(p_state)" "MERGED false"
-  gh api -X DELETE "repos/$REPO/rulesets/$id" --silent
+  p_no_rules "$rules"
   RUN=$(p_run tallylock.yml "$(state_get T-P20b.merged)" push)
   wait_run "$RUN"
   good=$RUN
