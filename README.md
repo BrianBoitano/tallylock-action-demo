@@ -70,7 +70,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 | T-P20 | An eval that gives no results on the base branch: red there and passed over, whatever the options say. The comment on a harmless change says where the cause may be, a repair can be merged, and then the change, brought up to date, is green |
 | T-P21 | A partial outage: 2 of 5 runs without results, the line that lets them pass, then 3 of 5 |
 | T-P22 | The line from the comment that accepts one lock: it accepts that one, and not the next |
-| T-P23 | A second workflow file with the name of the first and a lock that is not there: two comments, which say so, and the commands that write the lock |
+| T-P23 | A second workflow file with the name of the first and a lock that is not there: two comments, which say so, and the commands that write the lock. With that lock the second check is green |
 
 ## License
 

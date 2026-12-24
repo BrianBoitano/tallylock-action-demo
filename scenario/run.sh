@@ -905,6 +905,12 @@ p_comment() { # [GATE [WORKFLOW_FILE]]: the action's comments on $PR; sets COUNT
   COMMENT=$(jget "$file" 'str(d[0]["id"]) if d else ""')
   BODY=$(jget "$file" 'd[0]["body"].replace("\r", "").split("\n", 3)[3] if d else ""')
 }
+p_no_options() { # delete the variables of T-P7: at its end, and before T-P2, whose times need every run
+  local name
+  for name in TALLYLOCK_MIN_DETECTABLE TALLYLOCK_REPEAT; do
+    gh variable delete "$name" -R "$REPO" >/dev/null 2>&1 || true
+  done
+}
 p_change() { # FILE: the comment's link to that file among the changes of $PR
   printf "[\`%s\`](%s/%s/pull/%s/files#diff-%s)" "$1" "${GITHUB_SERVER_URL:-https://github.com}" "$REPO" "$PR" \
     "$(python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$1")"
@@ -971,12 +977,14 @@ tp2() { # no clear change, right after a merge; then right after one whose run t
     p_note "A base branch that gets a merge right before a check (T-P2)."
   fi
   p_branch "$base"
+  p_no_options
   if [ -z "$(state_get T-P2.pr)" ]; then
-    # This merge brings another lock. Its run takes a minute longer than the check that begins right after it.
+    # This merge brings another lock. Its run takes two minutes longer than the check that begins right after it, and
+    # the check waits for three.
     if [ -z "$(state_get T-P2.merged)" ]; then
       p_from "$base"
       p_cases '[name for name in n if name != "case-28"]'
-      model slow_push 15
+      model slow_push 25
       g commit -q -am "One case less, and its lock, right before a check (T-P2)"
       g push -q origin "HEAD:refs/heads/$base"
       state_set T-P2.merged "$(g rev-parse HEAD)"
@@ -997,6 +1005,7 @@ tp2() { # no clear change, right after a merge; then right after one whose run t
   expect "it says no clear change, and that the test may have changed" says "no clear change, so this check is green, but this pull request may change the test itself"
   expect "it names the base branch and its commit" has "$BODY" "Tested on top of \`$base\` at $(state_get T-P2.merged | cut -c1-8)."
   expect "it says where the baseline is from: the same run as in the check" has "$BODY" "Before (the baseline): the receipt recorded by this repository's own run on \`$base\` at $(state_get T-P2.merged | cut -c1-8)"
+  expect "and it names that run" has "$BODY" "The baseline is from run $merged, started by a push."
   expect "it links to the receipt and the run" has "$BODY" "/actions/runs/$RUN/attempts/1#artifacts"
   expect "it links to the change of the file that the check runs" has "$BODY" "This pull request changes $(p_change evals/run_eval.py), which can be a part of the test. If the test got easier there, the numbers below cannot show it."
   expect "it links to the page that explains it" has "$BODY" "](https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md)"
@@ -1128,8 +1137,7 @@ tp6() { # better
 
 tp7() { # not enough runs
   if [ -z "$(state_get T-P7.run)" ]; then
-    trap 'gh variable delete TALLYLOCK_MIN_DETECTABLE -R "$REPO" >/dev/null 2>&1 || true
-          gh variable delete TALLYLOCK_REPEAT -R "$REPO" >/dev/null 2>&1 || true' EXIT
+    trap p_no_options EXIT
     gh variable set TALLYLOCK_MIN_DETECTABLE --body 0.01 -R "$REPO"
     gh variable set TALLYLOCK_REPEAT --body 3 -R "$REPO"
   fi
@@ -1878,8 +1886,9 @@ tp22() { # a line that accepts one lock
   p_close
 }
 
-tp23() { # a second workflow file with the same name, whose lock is not there
-  local flow="$WORK/repo/.github/workflows" lock=evals/prices-lock.json own copy one two said block
+tp23() { # a second workflow file with the same name, whose lock is not there; then with the lock that its comment asks for
+  local flow="$WORK/repo/.github/workflows" lock=evals/prices-lock.json own copy one two said write version fence='```'
+  write="tallylock lock new --profile 'cases-jsonl-v1' --cases-from 'results.jsonl' --name '$PGATE' --out '$lock'"
   if [ -z "$(state_get T-P23.pr)" ]; then
     p_from "$PBASE"
     sed -e 's/^name: .*/name: Prices/; s#lock: evals/lock.json#lock: evals/prices-lock.json#' "$flow/tallylock.yml" > "$flow/prices.yml"
@@ -1887,36 +1896,42 @@ tp23() { # a second workflow file with the same name, whose lock is not there
     g commit -q -m "A second check, copied from the first, with its name and a lock that nobody wrote (T-P23)"
   fi
   p_open T-P23 "$PBASE" "a second check with the same name"
-  p_answer T-P23
-  own=$RUN
-  copy=$(p_run prices.yml "$HEAD_SHA" pull_request)
+  if [ -z "$(state_get T-P23.lock)" ]; then
+    p_answer T-P23
+    own=$RUN
+    copy=$(p_run prices.yml "$HEAD_SHA" pull_request)
+    wait_run "$copy"
+    expect "the first check passed, and the copy failed" eq "$(job_field "$own" check conclusion) $(job_field "$copy" check conclusion)" "success failure"
+    p_comment "$PGATE" prices.yml
+    two=$BODY
+    p_comment "$PGATE" tallylock.yml
+    one=$BODY
+    p_comment
+    expect "each workflow file has a comment of its own" eq "$COUNT" 2
+    said="Two workflow files use the name \`$PGATE\` for a TallyLock check: \`prices.yml\` and \`tallylock.yml\`. Give each a name of its own: the input \`name\`, in the step of the check and in the step of its comment."
+    expect "the later one says that the names are the same" has "$one$two" "$said"
+    BODY=$one
+    expect "the first check is green" says "no clear change, so this check is green"
+    expect "it names the other workflow file, and why to look at it" has "$BODY" "This pull request also changes $(p_change .github/workflows/prices.yml), which this check's workflow file does not name. A workflow can write comments and delete artifacts, so look at that change too."
+    BODY=$two
+    expect "the copy has no answer" says "no answer, and this check is red, and this pull request changes the check itself"
+    expect "it says why, and what to do" has "$BODY" "The check stopped before it ran your eval. There is no file \`$lock\` at the tested commit. If the lock has another name, correct \`lock:\` in the workflow file. If there is none yet, run your eval once, write a lock with these commands, and commit it in this pull request:"
+    version=$(jget "$(artifact "$own" "tallylock-$PGATE")/tallylock-$PGATE-gate.json" 'd["tallylock_version"]')
+    expect "the commands: the TallyLock that the action ran, and this lock" eq "$(sed -n "/^${fence}sh\$/,/^$fence\$/p" <<<"$BODY")" "${fence}sh"$'\n'"pipx install --force 'tallylock==$version'"$'\n'"$write"$'\n'"$fence"
+    # A person runs them now, and commits the lock. The version in the scenario's own folder is the same.
+    p_from "$PBASE-t-p23"
+    (cd "$WORK/repo" && PATH="$WORK/tp-venv/bin:$PATH" && python3 evals/run_eval.py && sh -ec "$write" && rm results.jsonl) >/dev/null
+    g add "$lock"
+    g commit -q -m "The lock of the second check, as its comment says (T-P23)"
+  fi
+  p_more T-P23 lock
+  copy=$(p_run prices.yml "$(state_get T-P23.lock)" pull_request)
   wait_run "$copy"
-  expect "the first check passed, and the copy failed" eq "$(job_field "$own" check conclusion) $(job_field "$copy" check conclusion)" "success failure"
   p_comment "$PGATE" prices.yml
-  two=$BODY
-  p_comment "$PGATE" tallylock.yml
-  one=$BODY
-  p_comment
-  expect "each workflow file has a comment of its own" eq "$COUNT" 2
-  said="Two workflow files use the name \`$PGATE\` for a TallyLock check: \`prices.yml\` and \`tallylock.yml\`. Give each a name of its own: the input \`name\`, in the step of the check and in the step of its comment."
-  expect "the later one says that the names are the same" has "$one$two" "$said"
-  BODY=$one
-  expect "the first check is green" says "no clear change, so this check is green"
-  expect "it names the other workflow file, and why to look at it" has "$BODY" "This pull request also changes $(p_change .github/workflows/prices.yml), which this check's workflow file does not name. A workflow can write comments and delete artifacts, so look at that change too."
-  BODY=$two
-  expect "the copy has no answer" says "no answer, and this check is red, and this pull request changes the check itself"
-  expect "it says why, and what to do" has "$BODY" "The check stopped before it ran your eval. There is no file \`$lock\` at the tested commit. If the lock has another name, correct \`lock:\` in the workflow file. If there is none yet, run your eval once, write a lock with these commands, and commit it in this pull request:"
-  expect "with the version that it ran" has "$BODY" "pipx install --force 'tallylock==$(tp --version | grep -o '[0-9][0-9.]*[0-9]' | head -1)'"
-  block=$(grep -m1 '^tallylock lock new ' <<<"$BODY") || block=""
-  expect "and the command for this lock" eq "$block" "tallylock lock new --profile 'cases-jsonl-v1' --cases-from 'results.jsonl' --name '$PGATE' --out '$lock'"
-  p_from "$PBASE-t-p23"
-  expect "which writes it" p_block "$block" "$lock"
+  expect "with that lock the second check is green" eq "$(job_field "$copy" check conclusion)" success
+  expect "and there is nothing to compare it with" says "nothing to compare with yet, so this check is green"
   p_close
   state_set T-P23.run "$copy"
-}
-p_block() { # COMMAND FILE: run the eval once and then that command, as a person does, and look for the file
-  (cd "$WORK/repo" && PATH="$WORK/tp-venv/bin:$PATH" && python3 evals/run_eval.py && sh -ec "$1" && test -s "$2" &&
-    rm results.jsonl "$2") >/dev/null
 }
 
 run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run URL
