@@ -61,7 +61,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 | T-P11 | Hostile case names: GitHub renders no mention, link or image |
 | T-P12 | Artifacts of the same name from several attempts of one run (goes on with T-P5) |
 | T-P13 | A required check after the base branch changes: an old green check does not allow the merge (needs T-P6) |
-| T-P14 | No baseline is left: the check blocks and says what to do, and passes after a new run of the base branch |
+| T-P14 | No baseline is left: the check blocks and says what to do, and passes after a new run of the base branch. Then the artifact of a newer run is deleted: the older baseline counts, and the comment names that run |
 | T-P15 | A baseline from a scheduled run |
 | T-P16 | The run of the base branch is run again: which attempt is the baseline, and what the comment says of it |
 | T-P17 | The newest run of the base branch is run again and comes out weak, then a pull request breaks the same cases: it is compared with the run before |

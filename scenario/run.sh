@@ -1313,8 +1313,15 @@ tp13() { # a required check after the base branch changes
   p_close
 }
 
-tp14() { # no baseline is left, then a new one
+p_no_artifact() { # RUN: delete every artifact of a run
   local id
+  for id in $(gh api "repos/$REPO/actions/runs/$1/artifacts?per_page=100" --jq '.artifacts[].id'); do
+    gh api -X DELETE "repos/$REPO/actions/artifacts/$id" --silent
+  done
+}
+
+tp14() { # no baseline is left, then a new one, and then a newer run whose artifact is deleted
+  local id server="${GITHUB_SERVER_URL:-https://github.com}"
   if [ -z "$(state_get "branches.$PBASE-gone")" ]; then
     p_from "$PBASE"
     p_note "A base branch whose baseline is deleted (T-P14)."
@@ -1324,9 +1331,7 @@ tp14() { # no baseline is left, then a new one
     state_set T-P14.push "$RUN"
     expect "the push was recorded" eq "$(conclusion "$RUN") $(artifact_names "$RUN")" "success tallylock-$PGATE"
     # GitHub drops an expired artifact from its lists, so to the check a deleted one looks the same.
-    for id in $(gh api "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[].id'); do
-      gh api -X DELETE "repos/$REPO/actions/artifacts/$id" --silent
-    done
+    p_no_artifact "$RUN"
     state_set T-P14.deleted yes
   fi
   p_from "$PBASE-gone"
@@ -1361,6 +1366,29 @@ tp14() { # no baseline is left, then a new one
     "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-gone" | cut -c1-8), started by hand, with no older one to compare it with"
   expect "it was compared with the new run" eq "$(p_baseline_run)" "$(state_get T-P14.refresh)"
   expect "the red answer stays as a line" has "$BODY" "- run $RUN, attempt 1: **failed**"
+  p_close
+  # The artifact of a newer run is deleted. An older baseline is there, so the check goes on with that one.
+  if [ -z "$(state_get T-P14.newer)" ]; then
+    p_from "$PBASE-gone"
+    p_note "The next commit of the base branch (T-P14)."
+    g push -q origin "HEAD:refs/heads/$PBASE-gone"
+    state_set T-P14.newer "$(g rev-parse HEAD)"
+  fi
+  id=$(p_run tallylock.yml "$(state_get T-P14.newer)" push)
+  wait_run "$id"
+  if [ -z "$(state_get T-P14.deleted_too)" ]; then
+    expect "the next push was recorded" eq "$(conclusion "$id") $(artifact_names "$id")" "success tallylock-$PGATE"
+    p_no_artifact "$id"
+    state_set T-P14.deleted_too yes
+  fi
+  p_from "$PBASE-gone"
+  p_note "Another change that breaks nothing (T-P14)."
+  p_open T-P14b "$PBASE-gone" "the newest baseline is deleted"
+  p_answer T-P14b
+  expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "it was compared with the run before" eq "$(p_baseline_run)" "$(state_get T-P14.refresh)"
+  expect "the first line says how old that one is" says "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-gone" | cut -c1-8), started by hand, with no older one to compare it with, 1 commit older than the base"
+  expect "the comment links to the run that has none" has "$BODY" "[The run of \`$PBASE-gone\` at $(state_get T-P14.newer | cut -c1-8)]($server/$REPO/actions/runs/$id), a newer commit, has finished, but GitHub holds no receipt file of it."
   p_close
 }
 
@@ -1434,15 +1462,15 @@ tp16() { # the run of the base branch is run again
   dir=$(artifact "$RUN" "tallylock-$PGATE")
   printf '        attempt 2 says of itself: %s (its own commit is %s)\n' \
     "$(jget "$dir/tallylock-$PGATE-gate.json" 'd["action"]["branch_state"]')" "$(state_get "branches.$PBASE-twice" | cut -c1-8)"
-  words=", attempt 2, started by hand"
-  if [ "$(jget "$list" 'len(d)')" = 2 ]; then words=", started by a push"; fi
+  words="attempt 2 of run $(state_get T-P16.push), started by hand"
+  if [ "$(jget "$list" 'len(d)')" = 2 ]; then words="run $(state_get T-P16.push), started by a push"; fi
   p_from "$PBASE-twice"
   p_note "A change that breaks nothing (T-P16)."
   p_open T-P16 "$PBASE-twice" "the base run was run again"
   p_answer T-P16
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
-  expect "the comment says which attempt it used and who started it" has "$BODY" "The baseline is from run $(state_get T-P16.push)$words."
-  [ "$words" = ", started by a push" ] || expect "and so does the first line" says \
+  expect "the comment says which attempt it used and who started it" has "$BODY" "The baseline is from $words."
+  [[ "$words" == *" started by a push" ]] || expect "and so does the first line" says \
     "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-twice" | cut -c1-8), started by hand, with no older one to compare it with"
   p_close
 }
@@ -1482,7 +1510,7 @@ tp17() { # the newest run of the base branch is run again with a weak draw
     expect "it was compared with the older push" eq "$(p_baseline_run)" "$first"
     expect "the comment says worse" says "worse, so this check is red, with a baseline 1 commit older than the base"
     expect "it says which run was passed over" has "$BODY" \
-      "A newer baseline was passed over: run $second, attempt 2, at $(state_get T-P17.second | cut -c1-8). It was started by hand and had itself got worse."
+      "A newer baseline was passed over: attempt 2 of run $second, at $(state_get T-P17.second | cut -c1-8). It was started by hand and had itself got worse."
   else
     expect "GitHub still lists attempt 1, so it was compared with that" eq "$(p_baseline_run)" "$second"
     expect "the comment says worse" says "worse, so this check is red"
@@ -1754,6 +1782,7 @@ tp22() { # a line that accepts one lock
   expect "the next lock is not accepted by it" eq "$(job_field "$RUN" check conclusion)" failure
   expect "the first line says that nothing was compared" says "not compared, so this check is red, and this pull request changes the check itself"
   expect "the comment says why" has "$BODY" "The option on-lock-change accepts another lock than this one."
+  expect "and which line to change" has "$BODY" "change the line with \`on-lock-change\` in the jobs \`check\` and \`comment\` of \`.github/workflows/tallylock.yml\` to this one:"
   other=$(grep -m1 '^on-lock-change: accept:' <<<"$BODY") || other=""
   expect "and has the line of the new lock" test "${#other}" = 87
   p_close
