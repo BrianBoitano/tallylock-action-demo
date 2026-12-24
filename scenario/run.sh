@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live scenario T-6 to T-15 of the TallyLock release check (spec 9.3) on the demo repository, and T-L1 to T-L7
-# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P18 of pull requests (TallyLock 0.3,
+# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P22 of pull requests (TallyLock 0.3,
 # Part 3, tallylock-action v2).
 #
 # Needs gh, git and python3, and in the environment:
@@ -22,7 +22,7 @@
 #   bash scenario/run.sh T-9
 #   SERIES=4 bash scenario/run.sh signed    (T-L1, T-L2, T-L3, T-L4, T-L5, T-L7, in that order)
 #   SERIES=4 bash scenario/run.sh T-L4
-#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P18, in that order)
+#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P22, in that order)
 #   SERIES=6 bash scenario/run.sh T-P3      (one case; each needs T-P1 first, and T-P4, T-P12 and T-P13 say what else)
 # The signed-label cases need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later, set
 # sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock for the reader's check
@@ -764,12 +764,13 @@ tl7() {
   expect "no label: the run never called label sign" not has "$(job_log "$id" check)" "label sign"
   gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
 }
-# Pull requests (tallylock-action v2, TallyLock 0.3 Part 3): T-P1 to T-P18. They need ACTION_SHA to be a commit of
-# v2.1.3 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
+# Pull requests (tallylock-action v2, TallyLock 0.3 Part 3): T-P1 to T-P22. They need ACTION_SHA to be a commit of
+# v2.1.5 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
 # of 40 cases (scenario/pulls/) and their lock, $PBASE-weak is the same with six cases that fail, $PBASE-gone loses its
 # baseline, and $PBASE-plain has an eval that prints one number. Only T-P15 changes main, because GitHub runs a schedule
-# nowhere else, and it puts main back. Only T-P10 changes the store branch, and it puts that back too. Each case opens a
-# pull request of its own unless it says which earlier case it goes on with.
+# nowhere else, and it puts main back. Only T-P10 changes the store branch, and it puts that back too. T-P13, T-P19 and
+# T-P20 make a ruleset for one branch of the series and delete it at their end. Each case opens a pull request of its
+# own unless it says which earlier case it goes on with.
 PULLS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pulls
 PBASE=pulls${SERIES:+-s$SERIES}
 PGATE=pulls${SERIES:+-s$SERIES}
@@ -838,6 +839,18 @@ p_cases() { # EXPRESSION: change n, the list of the case names, and write a new 
     && rm evals/lock.json && python3 evals/run_eval.py && tp lock new --profile cases-jsonl-v1 \
       --cases-from results.jsonl --name "demo pull request cases" --out evals/lock.json && rm results.jsonl)
 }
+p_option() { # LINE...: add these lines below "with:" in both jobs of the workflow, as the comment asks for it
+  python3 - "$WORK/repo/.github/workflows/tallylock.yml" "$@" <<'PY'
+import re, sys
+from pathlib import Path
+path, added = Path(sys.argv[1]), "".join(f"          {line}\n" for line in sys.argv[2:])
+step = r"(?m)^      - uses: TriplePassLabs/tallylock-action(?:/comment)?@.*\n(?:        id: .*\n)?        with:\n"
+text, count = re.subn(step, lambda match: match.group() + added, path.read_text(encoding="utf-8"))
+if count != 2:
+    sys.exit(f"The workflow has {count} such steps.")
+path.write_text(text, encoding="utf-8")
+PY
+}
 p_base() { # the base branch of the series, made once
   if [ -n "$(state_get "branches.$PBASE")" ]; then return 0; fi
   local file
@@ -898,6 +911,34 @@ first_line() { printf '%s\n' "${BODY%%$'\n'*}"; }
 says() { eq "$(first_line)" "### TallyLock ($PGATE${2:-}): $1"; }
 p_note() { printf '%s\n' "$1" >> "$WORK/repo/README.md"; g commit -q -am "$1"; }
 p_close() { gh pr close "$PR" -R "$REPO" >/dev/null 2>&1 || true; }
+p_more() { # CASE KEY: push HEAD as the next commit of the case's pull request, once, and wait for its answer
+  local branch; branch="$PBASE-$(tr "[:upper:]" "[:lower:]" <<<"$1")"
+  if [ -z "$(state_get "$1.$2")" ]; then
+    g push -q origin "HEAD:refs/heads/$branch"
+    state_set "$1.$2" "$(g rev-parse HEAD)"
+  fi
+  RUN=$(p_run tallylock.yml "$(state_get "$1.$2")" pull_request)
+  wait_run "$RUN"
+  p_comment
+}
+p_rules() { # NAME BRANCH BYPASS [RULE]: a ruleset for one branch that requires the check. Prints its ID.
+  local id
+  id=$(gh api "repos/$REPO/rulesets" --jq ".[] | select(.name == \"$1\") | .id")
+  [ -n "$id" ] || id=$(printf '{"name": "%s", "target": "branch", "enforcement": "active", "bypass_actors": %s,
+    "conditions": {"ref_name": {"include": ["refs/heads/%s"], "exclude": []}},
+    "rules": [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false,
+      "required_status_checks": [{"context": "check"}]}}%s]}' "$1" "$3" "$2" "${4:+, $4}" |
+    gh api -X POST "repos/$REPO/rulesets" --input - --jq .id)
+  echo "$id"
+}
+p_state() { # what GitHub says of $PR: "OPEN true" while it is in a merge queue
+  # shellcheck disable=SC2016 # GraphQL's own variables
+  gh api graphql -f owner="${REPO%%/*}" -f name="${REPO#*/}" -F number="$PR" -f query='
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) { pullRequest(number: $number) { state isInMergeQueue } } }' \
+    --jq '.data.repository.pullRequest | "\(.state) \(.isInMergeQueue)"'
+}
+p_merged() { gh pr view "$PR" -R "$REPO" --json mergeCommit --jq '.mergeCommit.oid // empty'; }
 
 tp1() { # a baseline of the base branch
   local dir report
@@ -970,7 +1011,7 @@ tp4() { # the comment is updated (goes on with the pull request of T-P3)
   expect "still one comment, the same one" eq "$COUNT $COMMENT" "1 $(state_get T-P3.comment)"
   expect "it now says no clear change" says "no clear change, so this check is green"
   expect "it answers for the new commit" has "$BODY" "This is for commit ${HEAD_SHA:0:8}, as it would be after the merge into \`$PBASE\`."
-  expect "it counts the red answer of the earlier commit" has "$BODY" "Earlier commits of this pull request: 1 answer for 1 commit, 1 failed."
+  expect "it counts the red answer of the earlier commit" has "$BODY" "Earlier checks of this pull request: 1, and it was red."
   p_close
 }
 
@@ -1492,6 +1533,232 @@ tp18() { # two cases are added, then one is removed
   p_close
 }
 
+p_queue() { # CASE: put $PR into the merge queue of $PBASE-queue, wait for the queue's check and for GitHub to act on it
+  local i
+  RUN=$(state_get "$1.queue")
+  if [ -z "$RUN" ]; then
+    for i in $(seq 1 12); do
+      # shellcheck disable=SC2016 # GraphQL's own variable
+      gh api graphql --silent -f id="$(gh pr view "$PR" -R "$REPO" --json id --jq .id)" -f query='
+        mutation($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' && break
+      [ "$i" != 12 ] || die "GitHub does not take pull request $PR into the merge queue"
+      sleep 10
+    done
+    for i in $(seq 1 60); do
+      RUN=$(gh run list -R "$REPO" --workflow tallylock.yml --event merge_group --limit 20 --json databaseId,headBranch \
+        --jq "map(select(.headBranch | startswith(\"gh-readonly-queue/$PBASE-queue/pr-$PR-\"))) | .[0].databaseId // empty")
+      [ -z "$RUN" ] || break
+      sleep 10
+    done
+    [ -n "$RUN" ] || die "the merge queue started no run for pull request $PR within 10 minutes"
+    state_set "$1.queue" "$RUN"
+  fi
+  wait_run "$RUN"
+  for i in $(seq 1 30); do
+    [[ "$(p_state)" == *" true" ]] || break
+    sleep 10
+  done
+}
+tp19() { # a merge queue with the required check
+  local base="$PBASE-queue" report id queue
+  if [ -z "$(state_get "branches.$base")" ]; then
+    p_from "$PBASE"
+    p_note "A base branch with a merge queue (T-P19)."
+  fi
+  p_branch "$base"
+  queue=$RUN
+  expect "the push was recorded" eq "$(conclusion "$RUN")" success
+  id=$(p_rules "tallylock merge queue $base" "$base" '[]' '{"type": "merge_queue", "parameters": {
+    "merge_method": "MERGE", "grouping_strategy": "ALLGREEN", "min_entries_to_merge": 1, "max_entries_to_merge": 5,
+    "min_entries_to_merge_wait_minutes": 0, "max_entries_to_build": 5, "check_response_timeout_minutes": 30}}')
+  # shellcheck disable=SC2064 # the ID of now
+  trap "gh api -X DELETE 'repos/$REPO/rulesets/$id' --silent >/dev/null 2>&1 || true" EXIT
+  p_from "$base"
+  p_note "A change that breaks nothing (T-P19)."
+  p_open T-P19a "$base" "a change for the merge queue"
+  p_answer T-P19a
+  expect "the pull request's own check passed" eq "$(job_field "$RUN" check conclusion)" success
+  p_queue T-P19a
+  state_set T-P19.run "$RUN"
+  report="$(artifact "$RUN" "tallylock-$PGATE")/tallylock-$PGATE-gate.json"
+  expect "the check of the queue's commit passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "its event was merge_group, and it compared" eq "$(jget "$report" '[d["context"]["event"], d["verdict"], d["claims"]["pass_rate"]]')" '["merge_group", "pass", "not_worse"]'
+  expect "with the run of the base branch" eq "$(p_baseline_run)" "$queue"
+  expect "the comment job was skipped there" eq "$(job_field "$RUN" comment conclusion)" skipped
+  expect "GitHub merged the pull request" eq "$(p_state)" "MERGED false"
+  RUN=$(p_run tallylock.yml "$(p_merged)" push)
+  wait_run "$RUN"
+  report="$(artifact "$RUN" "tallylock-$PGATE")/tallylock-$PGATE-gate.json"
+  expect "the queue's push recorded the next baseline" eq "$(conclusion "$RUN") $(jget "$report" 'd["action"]["branch_state"]["state"]')" "success fine"
+  # The second one is green alone and breaks six cases in the queue, as a change can that meets another one there.
+  p_from "$base"
+  model fail_in_queue "$SIX"
+  g commit -q -am "Six cases that fail in the merge queue only (T-P19)"
+  p_open T-P19b "$base" "a change that breaks six cases in the merge queue"
+  p_answer T-P19b
+  expect "the second pull request's own check passed" eq "$(job_field "$RUN" check conclusion)" success
+  p_queue T-P19b
+  report="$(artifact "$RUN" "tallylock-$PGATE")/tallylock-$PGATE-gate.json"
+  expect "in the queue its check failed" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "because it is worse" has "$(jget "$report" '" ".join(item["code"] for item in d["reasons"] if item["severity"] == "block")')" claim_worse
+  expect "GitHub took it out of the queue and did not merge it" eq "$(p_state)" "OPEN false"
+  p_close
+}
+
+tp20() { # an eval that gives no results: in a pull request, and on the base branch
+  local base="$PBASE-dead" server="${GITHUB_SERVER_URL:-https://github.com}" none='[]' all='[1, 2, 3, 4, 5]' dead good
+  local wrong="the results file \`results.jsonl\` was missing, was older than the run, or could not be read." id report
+  p_from "$PBASE"
+  model die "$all"
+  p_option 'on-no-baseline: pass' 'max-failed-runs: 5' 'on-lock-change: accept' 'on-tolerance-widen: accept' \
+    'allow-unknown: pass_rate,cost,interventions'
+  g commit -q -am "An eval that gives no results, and every option that lets more through (T-P20)"
+  p_open T-P20 "$PBASE" "no results from any run"
+  p_answer T-P20
+  expect "without results the check failed, whatever the options say" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "the first line says so" says "no results from any of the 5 runs, so this check is red"
+  expect "the comment says what was wrong" has "$BODY" "In 5 of 5 runs, $wrong"
+  expect "it links to the log of the check job" has "$BODY" "Next: open [the log of this check]($server/$REPO/actions/runs/$RUN/job/$(job_field "$RUN" check databaseId)). It says for each run what was wrong."
+  expect "and that log has the words of the eval" has "$(job_log "$RUN" check)" "The eval got no answer, so it stops before it writes a result."
+  expect "it lists the options" has "$BODY" "\`max-failed-runs: 5\`"
+  p_close
+  # The same on the base branch, which has no other run.
+  if [ -z "$(state_get "branches.$base")" ]; then
+    p_from "$PBASE"
+    model die "$all"
+    g commit -q -am "A base branch whose eval gives no results (T-P20)"
+  fi
+  p_branch "$base"
+  dead=$RUN
+  report="$(artifact "$RUN" "tallylock-$PGATE")/tallylock-$PGATE-gate.json"
+  expect "the run of the base branch failed" eq "$(conclusion "$RUN")" failure
+  expect "for that reason, and its files are there all the same" eq "$(jget "$report" '[d["verdict"], [item["code"] for item in d["reasons"] if item["severity"] == "block"]]')" '["blocked", ["no_results"]]'
+  id=$(p_rules "tallylock required check $base" "$base" \
+    '[{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"},
+      {"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]')
+  # shellcheck disable=SC2064 # the ID of now
+  trap "gh api -X DELETE 'repos/$REPO/rulesets/$id' --silent >/dev/null 2>&1 || true" EXIT
+  p_from "$base"
+  model die "$none"
+  g commit -q -am "Repair the eval (T-P20)"
+  p_open T-P20b "$base" "the repair of the eval"
+  p_answer T-P20b
+  expect "the check of the repair failed" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "because the base branch has no results" says "\`$base\` has no usable results, so this check is red"
+  expect "the comment links to that run" has "$BODY" "No run gave results in [the check of \`$base\` at $(state_get "branches.$base" | cut -c1-8)]($server/$REPO/actions/runs/$dead), and GitHub holds no older baseline that can be used."
+  expect "it says who can merge the repair, and names no option" has "$BODY" "If this pull request is itself the repair, somebody who may bypass the check merges it."
+  expect "none at all" hasnt "$BODY" "on-no-baseline"
+  if [ -z "$(state_get T-P20b.merged)" ]; then
+    expect "GitHub does not merge it for everybody" eq "$(merge_state)" BLOCKED
+    gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f merge_method=merge --silent
+    state_set T-P20b.merged "$(p_merged)"
+  fi
+  expect "somebody who may bypass the check merged it" eq "$(p_state)" "MERGED false"
+  gh api -X DELETE "repos/$REPO/rulesets/$id" --silent
+  RUN=$(p_run tallylock.yml "$(state_get T-P20b.merged)" push)
+  wait_run "$RUN"
+  good=$RUN
+  expect "and the push recorded a baseline" eq "$(conclusion "$RUN")" success
+  # The next commit of the base branch has no results again. This time an older baseline is there.
+  if [ -z "$(state_get T-P20.again)" ]; then
+    p_from "$base"
+    model die "$all"
+    g commit -q -am "The next commit gives no results again (T-P20)"
+    g push -q origin "HEAD:refs/heads/$base"
+    state_set T-P20.again "$(g rev-parse HEAD)"
+  fi
+  dead=$(p_run tallylock.yml "$(state_get T-P20.again)" push)
+  wait_run "$dead"
+  expect "its run failed" eq "$(conclusion "$dead")" failure
+  p_from "$base"
+  model die "$none"
+  g commit -q -am "Repair the eval again (T-P20)"
+  p_open T-P20c "$base" "the second repair of the eval"
+  p_answer T-P20c
+  expect "now the check of the repair passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "the first line says which baseline it had" says "no clear change, so this check is green, but against the baseline at $(state_get T-P20b.merged | cut -c1-8), with no older one to compare it with, 1 commit older than the base"
+  expect "it was compared with the run before the one without results" eq "$(p_baseline_run)" "$good"
+  expect "and the comment says why" has "$BODY" "No run gave results in [the check of \`$base\` at $(state_get T-P20.again | cut -c1-8)]($server/$REPO/actions/runs/$dead), so the baseline is an older one, from 1 commit before it."
+  p_close
+}
+
+tp21() { # a partial outage: 2 of 5 runs give no results, then 3
+  local wrong="the results file \`results.jsonl\` was missing, was older than the run, or could not be read."
+  local place="add this line under \`with:\` in the jobs \`check\` and \`comment\` of \`.github/workflows/tallylock.yml\`:"
+  p_from "$PBASE"
+  model die '[1, 2]'
+  g commit -q -am "An outage in two of the five runs (T-P21)"
+  p_open T-P21 "$PBASE" "a partial outage"
+  p_answer T-P21
+  if [ -z "$(state_get T-P21.second)" ]; then
+    expect "with 3 of 5 runs the check failed" eq "$(job_field "$RUN" check conclusion)" failure
+    expect "the first line says that its answer is not the reason" says "no clear change, but this check is red for another reason"
+    expect "the comment says what was wrong in the two" has "$BODY" "In 2 of 5 runs now, $wrong"
+    expect "it says where the line goes that lets them pass" has "$BODY" "$place"
+    expect "and has the line" has "$BODY" $'```yaml\nmax-failed-runs: 2\n```'
+    p_from "$PBASE-t-p21"
+    p_option 'max-failed-runs: 2'
+    g commit -q -am "Let two failed runs pass, as the comment says (T-P21)"
+  fi
+  p_more T-P21 second
+  if [ -z "$(state_get T-P21.third)" ]; then
+    expect "with that line the check passed" eq "$(job_field "$RUN" check conclusion)" success
+    expect "the first line says so" says "no clear change, so this check is green, but this pull request changes the check itself"
+    expect "the comment still says that two runs failed" has "$BODY" "In 2 of 5 runs now, $wrong"
+    p_from "$PBASE-t-p21"
+    model die '[1, 2, 3]'
+    g commit -q -am "An outage in three of the five runs (T-P21)"
+  fi
+  p_more T-P21 third
+  state_set T-P21.run "$RUN"
+  expect "with 2 of 5 runs the check failed, although the option is still there" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "the first line says why" says "only 2 of the 5 runs gave results, so this check is red"
+  expect "and no higher number is advised" hasnt "$BODY" "max-failed-runs: 3"
+  expect "it counts the earlier checks" has "$BODY" "Earlier checks of this pull request: 2, and 1 was red."
+  p_close
+}
+
+tp22() { # a line that accepts one lock
+  local base="$PBASE-lock" line other
+  if [ -z "$(state_get "branches.$base")" ]; then
+    p_from "$PBASE"
+    p_note "A base branch whose lock changes (T-P22)."
+  fi
+  p_branch "$base"
+  if [ -z "$(state_get T-P22.pr)" ]; then
+    p_from "$base"
+    p_cases '[name for name in n if name != "case-30"]'
+    g commit -q -am "One case less, and its lock (T-P22)"
+  fi
+  p_open T-P22 "$base" "a lock with a case less"
+  p_answer T-P22
+  if [ -z "$(state_get T-P22.second)" ]; then
+    expect "with a case less the check failed" eq "$(job_field "$RUN" check conclusion)" failure
+    line=$(grep -m1 '^on-lock-change: accept:' <<<"$BODY") || line=""
+    expect "the comment has a line that accepts this lock" test "${#line}" = 87
+    expect "and says where it goes" has "$BODY" "add this line under \`with:\` in the jobs \`check\` and \`comment\` of \`.github/workflows/tallylock.yml\`:"
+    p_from "$PBASE-t-p22"
+    p_option "$line"
+    g commit -q -am "Accept this lock, as the comment says (T-P22)"
+  fi
+  p_more T-P22 second
+  if [ -z "$(state_get T-P22.third)" ]; then
+    expect "with that line the check passed" eq "$(job_field "$RUN" check conclusion)" success
+    expect "and nothing was compared" says "not compared, but this check is green, and this pull request changes the check itself"
+    p_from "$PBASE-t-p22"
+    p_cases '[name for name in n if name != "case-29"]'
+    g commit -q -am "Another case less, and the same line (T-P22)"
+  fi
+  p_more T-P22 third
+  state_set T-P22.run "$RUN"
+  expect "the next lock is not accepted by it" eq "$(job_field "$RUN" check conclusion)" failure
+  expect "the first line says that nothing was compared" says "not compared, so this check is red, and this pull request changes the check itself"
+  expect "the comment says why" has "$BODY" "The option on-lock-change accepts another lock than this one."
+  other=$(grep -m1 '^on-lock-change: accept:' <<<"$BODY") || other=""
+  expect "and has the line of the new lock" test "${#other}" = 87
+  p_close
+}
+
 run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run URL
   local tcase=$1 fn=$2 id url
   if [ "$(state_get "$tcase.result")" = PASS ] && [ "${FORCE:-0}" != 1 ]; then
@@ -1515,10 +1782,10 @@ run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run U
 CASES=(T-6:t6 T-7:t7 T-8:t8 T-9:t9 T-10:t10 T-11:t11 T-12:t12 T-13:t13 T-14:t14 T-15:t15)
 TL_CASES=(T-L1:tl1 T-L2:tl2 T-L3:tl3 T-L4:tl4 T-L5:tl5 T-L7:tl7)
 P_CASES=(T-P1:tp1 T-P2:tp2 T-P3:tp3 T-P4:tp4 T-P5:tp5 T-P6:tp6 T-P7:tp7 T-P8:tp8 T-P9:tp9 T-P10:tp10 T-P11:tp11 T-P12:tp12
-  T-P13:tp13 T-P14:tp14 T-P15:tp15 T-P16:tp16 T-P17:tp17 T-P18:tp18)
+  T-P13:tp13 T-P14:tp14 T-P15:tp15 T-P16:tp16 T-P17:tp17 T-P18:tp18 T-P19:tp19 T-P20:tp20 T-P21:tp21 T-P22:tp22)
 wanted=${1:-all}
 # all: T-6 to T-15. signed: T-L1 to T-L7 (no T-L6), in a series of their own (SERIES=N, see the header).
-# pulls: T-P1 to T-P18, in a series of their own too.
+# pulls: T-P1 to T-P22, in a series of their own too.
 if [ "$wanted" = signed ] || [[ "$wanted" == T-L* ]]; then group=("${TL_CASES[@]}");
 elif [ "$wanted" = pulls ] || [[ "$wanted" == T-P* ]]; then group=("${P_CASES[@]}")
 else group=("${CASES[@]}"); fi
@@ -1526,7 +1793,7 @@ selected=()
 for item in "${group[@]}"; do
   if [[ " all signed pulls " == *" $wanted "* ]] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
 done
-[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P18"
+[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P22"
 # Each case runs in a subshell, so a case that stops on an error is recorded as FAIL and the rest still run.
 # (errexit is switched on inside the subshell explicitly: in an if or || context bash would ignore it.)
 for item in "${selected[@]}"; do

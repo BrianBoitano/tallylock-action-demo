@@ -44,7 +44,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 
 ### Pull requests
 
-`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P18 of tallylock-action v2 (v2.1.3 or later), and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Two cases touch something else for a while and put it back: T-P10 pushes to the store branch, and T-P15 puts a workflow on `main`, because GitHub runs a schedule only there. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
+`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P22 of tallylock-action v2 (v2.1.5 or later), and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Some cases touch something else for a while and put it back: T-P10 pushes to the store branch, T-P15 puts a workflow on `main`, because GitHub runs a schedule only there, and T-P13, T-P19 and T-P20 make a ruleset for one branch of the series. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
 
 | Case | What it shows |
 |---|---|
@@ -66,6 +66,10 @@ The workflows name the gates and the ledger store branch literally. Repository v
 | T-P16 | The run of the base branch is run again: which attempt is the baseline, and what the comment says of it |
 | T-P17 | The newest run of the base branch is run again and comes out weak, then a pull request breaks the same cases: it is compared with the run before |
 | T-P18 | Two cases are added with a new lock, and a case is taken out. The changed file of `check-files` is named |
+| T-P19 | A merge queue with the required check: one pull request goes through it, and one that breaks cases only there is not merged |
+| T-P20 | An eval that gives no results: red with every option, red on the base branch and passed over there, and a repair that can be merged |
+| T-P21 | A partial outage: 2 of 5 runs without results, the line that lets them pass, then 3 of 5 |
+| T-P22 | The line from the comment that accepts one lock: it accepts that one, and not the next |
 
 ## License
 

@@ -9,11 +9,12 @@ name: Pull requests
 on:
   push:
     branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice, SCENARIO_BASE-again,
-               SCENARIO_BASE-cases]
+               SCENARIO_BASE-cases, SCENARIO_BASE-queue, SCENARIO_BASE-dead, SCENARIO_BASE-lock]
   pull_request:
     branches: [SCENARIO_BASE, SCENARIO_BASE-weak, SCENARIO_BASE-gone, SCENARIO_BASE-twice, SCENARIO_BASE-again,
-               SCENARIO_BASE-cases]
+               SCENARIO_BASE-cases, SCENARIO_BASE-queue, SCENARIO_BASE-dead, SCENARIO_BASE-lock]
     types: [opened, synchronize, reopened, edited]
+  merge_group:
   workflow_dispatch:
 
 permissions: {}
