@@ -814,6 +814,12 @@ p_branch() { # BRANCH: create it from HEAD and wait until its push is recorded; 
   RUN=$(p_run "${2:-tallylock.yml}" "$sha" push)
   wait_run "$RUN"
 }
+p_release() { # TAG COMMIT RUN: publish a release at that commit, once, with the files that the check of that run left
+  if gh release view "$1" -R "$REPO" --json tagName >/dev/null 2>&1; then return 0; fi
+  local dir; dir=$(artifact "$3" "tallylock-$PGATE")
+  gh release create "$1" "$dir"/* -R "$REPO" --target "$2" --title "$1" --latest=false \
+    --notes "A release with a receipt, for the pull requests of this branch (T-P2)." >/dev/null
+}
 p_eval() { # FOLDER: the eval in that folder and the lock of its cases, by the README's two commands
   mkdir -p "$WORK/repo/$1/model"
   cp "$PULLS/run_eval.py" "$PULLS/names.json" "$WORK/repo/$1/"
@@ -888,6 +894,10 @@ p_open() { # CASE BASE TITLE: open the case's pull request from HEAD, once; sets
 p_baseline_run() { # [GATE_SUFFIX]: the run whose artifact was the baseline of the check in RUN, from its gate report
   local gate="$PGATE${1:-}"
   jget "$(artifact "$RUN" "tallylock-$gate")/tallylock-$gate-gate.json" 'str(d["action"]["branch_baseline"]["run"])'
+}
+p_second() { # TAG: the check in RUN and its comment compared with this release too
+  expect "the check compared with the last release too" eq "$(jget "$(artifact "$RUN" "tallylock-$PGATE")/tallylock-$PGATE-gate.json" '(d["anchor"] or {}).get("tag")')" "$1"
+  expect "and so did its comment" has "$BODY" "The older release: \`$1\` at commit "
 }
 p_answer() { # CASE [WORKFLOW]: wait for the run of the case's pull request; sets RUN and BODY
   RUN=$(state_get "$1.run")
@@ -979,6 +989,8 @@ tp2() { # no clear change, right after a merge; then right after one whose run t
   p_branch "$base"
   p_no_options
   if [ -z "$(state_get T-P2.pr)" ]; then
+    # The last release has a receipt, as in a repository that has published some, so each check reads that too.
+    p_release "$base-v1" "$(state_get "branches.$base")" "$RUN"
     # This merge brings another lock. Its run takes two minutes longer than the check that begins right after it, and
     # the check waits for three.
     if [ -z "$(state_get T-P2.merged)" ]; then
@@ -1006,6 +1018,7 @@ tp2() { # no clear change, right after a merge; then right after one whose run t
   expect "it names the base branch and its commit" has "$BODY" "Tested on top of \`$base\` at $(state_get T-P2.merged | cut -c1-8)."
   expect "it says where the baseline is from: the same run as in the check" has "$BODY" "Before (the baseline): the receipt recorded by this repository's own run on \`$base\` at $(state_get T-P2.merged | cut -c1-8)"
   expect "and it names that run" has "$BODY" "The baseline is from run $merged, started by a push."
+  expect "the last release has the lock from before that merge, so it is left out" has "$BODY" "The last release could not be compared with this commit (for example, another lock or too few runs), so it was not used as a second baseline."
   expect "it links to the receipt and the run" has "$BODY" "/actions/runs/$RUN/attempts/1#artifacts"
   expect "it links to the change of the file that the check runs" has "$BODY" "This pull request changes $(p_change evals/run_eval.py), which can be a part of the test. If the test got easier there, the numbers below cannot show it."
   expect "it links to the page that explains it" has "$BODY" "](https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md)"
@@ -1015,6 +1028,8 @@ tp2() { # no clear change, right after a merge; then right after one whose run t
   expect "a timestamp is not required here, and it is there and checked" eq "$(jget "$report" '[d["policy"]["require_timestamp"], d["candidate"]["time"]]')" '[false, "checked"]'
   p_close
   if [ -z "$(state_get T-P2b.pr)" ]; then
+    # The next release has the new lock, so the checks after it compare with that release too.
+    p_release "$base-v2" "$(state_get T-P2.merged)" "$merged"
     # The run of the next merge takes longer than the check waits.
     if [ -z "$(state_get T-P2.late)" ]; then
       p_from "$base"
@@ -1033,6 +1048,7 @@ tp2() { # no clear change, right after a merge; then right after one whose run t
     expect "the second check passed" eq "$(job_field "$RUN" check conclusion)" success
     expect "it waited 3 minutes and went on" has "$(job_log "$RUN" check)" "It is not there yet, so this check goes on without it."
     expect "so it was compared with the run before" eq "$(p_baseline_run)" "$merged"
+    p_second "$base-v2"
     expect "the first line says so" says "no clear change, so this check is green, but it was compared with an older run of \`$base\`"
     log="[The check of \`$base\` at $(state_get T-P2.late | cut -c1-8)]($server/$REPO/actions/runs/$late)"
     # The comment can be there before that run has ended, or after it.
@@ -1048,6 +1064,7 @@ tp2() { # no clear change, right after a merge; then right after one whose run t
     p_comment
   fi
   expect "run again, the check was compared with that run" eq "$(p_baseline_run)" "$late"
+  p_second "$base-v2"
   expect "and the first line is only the answer" says "no clear change, so this check is green"
   p_close
 }
@@ -1741,6 +1758,7 @@ tp20() { # an eval that gives no results on the base branch: a harmless change, 
     expect "the comment says what was wrong" has "$BODY" "In 5 of 5 runs, $wrong"
     expect "it says that the base branch has the same trouble, and what helps" has "$BODY" "[The check of \`$base\` at $(state_get "branches.$base" | cut -c1-8)]($server/$REPO/actions/runs/$dead) gave no results either, so the cause may not be in this pull request. If \`$base\` is broken, it has to be repaired first. Then bring your branch up to date (merge \`$base\` into it). Running this check again would only test the old \`$base\` again."
     expect "it links to the log of the check job" has "$BODY" "Next: open [the log of this check]($server/$REPO/actions/runs/$RUN/job/$(job_field "$RUN" check databaseId)). It says for each run what was wrong."
+    expect "and it does not send its reader to push again" hasnt "$BODY" "Repair it and push again"
     report=$(job_log "$RUN" check)
     expect "that log ends with the reason" has "$report" "TallyLock release check: blocked, no results from any of the 5 candidate runs."
     expect "and with the last words of the first run" has "$report" "Run 1 of 5 gave no results. The last lines of its error output:"
@@ -1886,7 +1904,7 @@ tp22() { # a line that accepts one lock
   p_close
 }
 
-tp23() { # a second workflow file with the same name, whose lock is not there; then with the lock that its comment asks for
+tp23() { # a second workflow file with the same name, whose lock is not there; then with its lock; then with its own name
   local flow="$WORK/repo/.github/workflows" lock=evals/prices-lock.json own copy one two said write version fence='```'
   write="tallylock lock new --profile 'cases-jsonl-v1' --cases-from 'results.jsonl' --name '$PGATE' --out '$lock'"
   if [ -z "$(state_get T-P23.pr)" ]; then
@@ -1909,12 +1927,13 @@ tp23() { # a second workflow file with the same name, whose lock is not there; t
     p_comment
     expect "each workflow file has a comment of its own" eq "$COUNT" 2
     said="Two workflow files use the name \`$PGATE\` for a TallyLock check: \`prices.yml\` and \`tallylock.yml\`. Give each a name of its own: the input \`name\`, in the step of the check and in the step of its comment."
-    expect "the later one says that the names are the same" has "$one$two" "$said"
+    expect "that of the first check says that the names are the same" has "$one" "$said"
     BODY=$one
     expect "the first check is green" says "no clear change, so this check is green"
     expect "it names the other workflow file, and why to look at it" has "$BODY" "This pull request also changes $(p_change .github/workflows/prices.yml), which this check's workflow file does not name. A workflow can write comments and delete artifacts, so look at that change too."
     BODY=$two
     expect "the copy has no answer" says "no answer, and this check is red, and this pull request changes the check itself"
+    expect "right below that it says that the names are the same" eq "$(sed -n '/^### TallyLock/,$p' <<<"$BODY" | sed -n 3p)" "$said"
     expect "it says why, and what to do" has "$BODY" "The check stopped before it ran your eval. There is no file \`$lock\` at the tested commit. If the lock has another name, correct \`lock:\` in the workflow file. If there is none yet, run your eval once, write a lock with these commands, and commit it in this pull request:"
     version=$(jget "$(artifact "$own" "tallylock-$PGATE")/tallylock-$PGATE-gate.json" 'd["tallylock_version"]')
     expect "the commands: the TallyLock that the action ran, and this lock" eq "$(sed -n "/^${fence}sh\$/,/^$fence\$/p" <<<"$BODY")" "${fence}sh"$'\n'"pipx install --force 'tallylock==$version'"$'\n'"$write"$'\n'"$fence"
@@ -1930,6 +1949,27 @@ tp23() { # a second workflow file with the same name, whose lock is not there; t
   p_comment "$PGATE" prices.yml
   expect "with that lock the second check is green" eq "$(job_field "$copy" check conclusion)" success
   expect "and there is nothing to compare it with" says "nothing to compare with yet, so this check is green"
+  if [ -z "$(state_get T-P23.names)" ]; then
+    p_from "$PBASE-t-p23"
+    sed "s/^\( *name:\) $PGATE\$/\1 $PGATE-prices/" "$flow/prices.yml" > "$WORK/prices.yml"
+    cp "$WORK/prices.yml" "$flow/prices.yml"
+    g commit -q -am "A name of its own for the second check (T-P23)"
+  fi
+  p_more T-P23 names
+  own=$RUN
+  copy=$(p_run prices.yml "$(state_get T-P23.names)" pull_request)
+  wait_run "$copy"
+  p_comment "$PGATE" tallylock.yml
+  expect "with two names the first check goes on in its own comment" has "$BODY" "/actions/runs/$own/attempts/1)"
+  expect "which counts its own earlier checks" has "$BODY" "Earlier checks of this pull request: 2, and both were green."
+  expect "and speaks no more of one name" hasnt "$BODY" "workflow files use the name"
+  p_comment "$PGATE" prices.yml
+  expect "the old comment of the second check says so" says "this comment is out of date"
+  expect "it says why" has "$BODY" "\`prices.yml\` has no check with the name \`$PGATE\` any more. The newest answers stand in the other comments."
+  expect "it still counts what it had" has "$BODY" "Earlier checks of this pull request: 2, and 1 was green. 1 gave no answer."
+  p_comment "$PGATE-prices" prices.yml
+  expect "the second check has one comment with its new name" eq "$COUNT" 1
+  expect "with its new answer" says "nothing to compare with yet, so this check is green" -prices
   p_close
   state_set T-P23.run "$copy"
 }

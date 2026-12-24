@@ -49,7 +49,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 | Case | What it shows |
 |---|---|
 | T-P1 | A push to the base branch records a baseline |
-| T-P2 | No clear change right after a merge: the check waits for the run of that merge, and its comment names the same run. After a merge whose run takes minutes, it is compared with the run before, says so, and is compared with the new one when it runs again |
+| T-P2 | No clear change right after a merge, in a branch whose last release has a receipt: the check waits for the run of that merge, and its comment names the same run. After a merge whose run takes minutes, it is compared with the run before, says so, and is compared with the new one when it runs again. Both times it is compared with the last release too |
 | T-P3 | Worse, with the broken cases named |
 | T-P4 | The next commit updates the same comment and counts the red answer (goes on with T-P3) |
 | T-P5 | A re-run after red passes, and the red answer stays as a line |
@@ -70,7 +70,7 @@ The workflows name the gates and the ledger store branch literally. Repository v
 | T-P20 | An eval that gives no results on the base branch: red there and passed over, whatever the options say. The comment on a harmless change says where the cause may be, a repair can be merged, and then the change, brought up to date, is green |
 | T-P21 | A partial outage: 2 of 5 runs without results, the line that lets them pass, then 3 of 5 |
 | T-P22 | The line from the comment that accepts one lock: it accepts that one, and not the next |
-| T-P23 | A second workflow file with the name of the first and a lock that is not there: two comments, which say so, and the commands that write the lock. With that lock the second check is green |
+| T-P23 | A second workflow file with the name of the first and a lock that is not there: two comments, which say so, and the commands that write the lock. With that lock the second check is green. When it gets a name of its own, it has a new comment, and its old one says that it is out of date |
 
 ## License
 
