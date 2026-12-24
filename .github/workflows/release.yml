@@ -34,7 +34,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous release
         id: gate
-        uses: TriplePassLabs/tallylock-action@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.4
+        uses: TriplePassLabs/tallylock-action@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.5
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -62,7 +62,7 @@ jobs:
 
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.4
+        uses: TriplePassLabs/tallylock-action/store@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.5
         with:
           name: release-s30
           ledger-branch: tallylock-ledger-s30
@@ -86,7 +86,7 @@ jobs:
         run: echo '127.0.0.1 fulcio.sigstore.dev rekor.sigstore.dev' | sudo tee -a /etc/hosts
 
       - name: Create the release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.4
+        uses: TriplePassLabs/tallylock-action/attach@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.5
         with:
           name: release-s30
           store-tip: ${{ needs.store.outputs.tip }}
