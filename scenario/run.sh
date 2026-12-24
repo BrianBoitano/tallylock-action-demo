@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live scenario T-6 to T-15 of the TallyLock release check (spec 9.3) on the demo repository, and T-L1 to T-L7
-# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P22 of pull requests (TallyLock 0.3,
+# (no T-L6) of signed labels (TallyLock 0.2 step 5, spec 8.5), and T-P1 to T-P23 of pull requests (TallyLock 0.3,
 # Part 3, tallylock-action v2).
 #
 # Needs gh, git and python3, and in the environment:
@@ -22,7 +22,7 @@
 #   bash scenario/run.sh T-9
 #   SERIES=4 bash scenario/run.sh signed    (T-L1, T-L2, T-L3, T-L4, T-L5, T-L7, in that order)
 #   SERIES=4 bash scenario/run.sh T-L4
-#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P22, in that order)
+#   SERIES=6 bash scenario/run.sh pulls     (T-P1 to T-P23, in that order)
 #   SERIES=6 bash scenario/run.sh T-P3      (one case; each needs T-P1 first, and T-P4, T-P12 and T-P13 say what else)
 # The signed-label cases need ACTION_SHA to be a commit of tallylock-action v1.1.0 or later, set
 # sign: 'true' and id-token: write on the release job in release.yml, and install TallyLock for the reader's check
@@ -764,13 +764,14 @@ tl7() {
   expect "no label: the run never called label sign" not has "$(job_log "$id" check)" "label sign"
   gh pr close "$pr" -R "$REPO" >/dev/null 2>&1 || true
 }
-# Pull requests (tallylock-action v2, TallyLock 0.3 Part 3): T-P1 to T-P22. They need ACTION_SHA to be a commit of
-# v2.1.5 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
+# Pull requests (tallylock-action v2, TallyLock 0.3 Part 3): T-P1 to T-P23. They need ACTION_SHA to be a commit of
+# v2.1.6 or later. Everything runs on branches of this series: $PBASE holds the README's pull request workflow, an eval
 # of 40 cases (scenario/pulls/) and their lock, $PBASE-weak is the same with six cases that fail, $PBASE-gone loses its
-# baseline, and $PBASE-plain has an eval that prints one number. Only T-P15 changes main, because GitHub runs a schedule
-# nowhere else, and it puts main back. Only T-P10 changes the store branch, and it puts that back too. T-P13, T-P19 and
-# T-P20 make a ruleset for one branch of the series and delete it at their end. Each case opens a pull request of its
-# own unless it says which earlier case it goes on with.
+# baseline, $PBASE-race gets a merge right before a check, $PBASE-dead has an eval that gives no results, and
+# $PBASE-plain has one that prints one number. Only T-P15 changes main, because GitHub runs a schedule nowhere else, and
+# it puts main back. Only T-P10 changes the store branch, and it puts that back too. T-P13, T-P19 and T-P20 make a
+# ruleset for one branch of the series and delete it at their end. Each case opens a pull request of its own unless it
+# says which earlier case it goes on with.
 PULLS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pulls
 PBASE=pulls${SERIES:+-s$SERIES}
 PGATE=pulls${SERIES:+-s$SERIES}
@@ -895,10 +896,11 @@ p_answer() { # CASE [WORKFLOW]: wait for the run of the case's pull request; set
   wait_run "$RUN" "$(gh run view "$RUN" -R "$REPO" --json attempt --jq .attempt)"
   p_comment
 }
-p_comment() { # [GATE]: the action's comments on $PR; sets COUNT, COMMENT (the ID) and BODY (without its three hidden lines)
+p_comment() { # [GATE [WORKFLOW_FILE]]: the action's comments on $PR; sets COUNT, COMMENT (the ID) and BODY (without its three hidden lines)
   local file="$WORK/comments-$PR.json"
   gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq "[.[] | select(.user.login == \"github-actions[bot]\"
-    and (.body | startswith(\"<!-- tallylock-action comment: ${1:-$PGATE} -->\")))]" > "$file"
+    and (.body | startswith(\"<!-- tallylock-action comment: ${1:-$PGATE} -->\"))
+    and (.body | contains(\"workflow .github%2Fworkflows%2F${2:-}\")))]" > "$file"
   COUNT=$(jget "$file" 'len(d)')
   COMMENT=$(jget "$file" 'str(d[0]["id"]) if d else ""')
   BODY=$(jget "$file" 'd[0]["body"].replace("\r", "").split("\n", 3)[3] if d else ""')
@@ -962,19 +964,39 @@ tp1() { # a baseline of the base branch
   expect "the run left no artifact for the ledger store" eq "$(artifact_names "$RUN")" "tallylock-$PGATE"
 }
 
-tp2() { # no clear change
-  local report
-  p_from "$PBASE"
-  printf '# A line that changes nothing (T-P2).\n' >> "$WORK/repo/evals/run_eval.py"
-  p_note "A change that breaks nothing (T-P2)."
-  p_open T-P2 "$PBASE" "a change that breaks nothing"
+tp2() { # no clear change, right after a merge; then right after one whose run takes minutes
+  local base="$PBASE-race" merged late report log server="${GITHUB_SERVER_URL:-https://github.com}"
+  if [ -z "$(state_get "branches.$base")" ]; then
+    p_from "$PBASE"
+    p_note "A base branch that gets a merge right before a check (T-P2)."
+  fi
+  p_branch "$base"
+  if [ -z "$(state_get T-P2.pr)" ]; then
+    # This merge brings another lock. Its run takes a minute longer than the check that begins right after it.
+    if [ -z "$(state_get T-P2.merged)" ]; then
+      p_from "$base"
+      p_cases '[name for name in n if name != "case-28"]'
+      model slow_push 15
+      g commit -q -am "One case less, and its lock, right before a check (T-P2)"
+      g push -q origin "HEAD:refs/heads/$base"
+      state_set T-P2.merged "$(g rev-parse HEAD)"
+    fi
+    p_from "$base"
+    printf '# A line that changes nothing (T-P2).\n' >> "$WORK/repo/evals/run_eval.py"
+    p_note "A change that breaks nothing (T-P2)."
+  fi
+  p_open T-P2 "$base" "a change that breaks nothing"
   p_answer T-P2
+  merged=$(p_run tallylock.yml "$(state_get T-P2.merged)" push)
+  log=$(job_log "$RUN" check)
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "it waited for the run of the merge" has "$log" "The run of the base branch at $(state_get T-P2.merged | cut -c1-8) has not ended. This check waits for its receipt file, for 3 minutes at most."
+  expect "until that run had ended" has "$log" "The wait is over."
+  expect "and was compared with it" eq "$(p_baseline_run)" "$merged"
   expect "one comment" eq "$COUNT" 1
   expect "it says no clear change, and that the test may have changed" says "no clear change, so this check is green, but this pull request may change the test itself"
-  expect "it names the base branch and its commit" has "$BODY" "Tested on top of \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)."
-  expect "it says where the baseline is from" has "$BODY" "Before (the baseline): the receipt recorded by this repository's own run on \`$PBASE\` at $(state_get "branches.$PBASE" | cut -c1-8)"
-  expect "and it is what T-P1's run recorded" eq "$(p_baseline_run)" "$(state_get T-P1.run)"
+  expect "it names the base branch and its commit" has "$BODY" "Tested on top of \`$base\` at $(state_get T-P2.merged | cut -c1-8)."
+  expect "it says where the baseline is from: the same run as in the check" has "$BODY" "Before (the baseline): the receipt recorded by this repository's own run on \`$base\` at $(state_get T-P2.merged | cut -c1-8)"
   expect "it links to the receipt and the run" has "$BODY" "/actions/runs/$RUN/attempts/1#artifacts"
   expect "it links to the change of the file that the check runs" has "$BODY" "This pull request changes $(p_change evals/run_eval.py), which can be a part of the test. If the test got easier there, the numbers below cannot show it."
   expect "it links to the page that explains it" has "$BODY" "](https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md)"
@@ -982,6 +1004,42 @@ tp2() { # no clear change
   expect "its receipt file holds every run that its plan allows" eq "$(jget "$(ls "$report"/*.tallylock.json)" '[len(d["ledger"]), __import__("json").loads(d["plan"])["metadata"]["tallylock_plan"]["max_attempts"]]')" '[5, 5]'
   report="$report/tallylock-$PGATE-gate.json"
   expect "a timestamp is not required here, and it is there and checked" eq "$(jget "$report" '[d["policy"]["require_timestamp"], d["candidate"]["time"]]')" '[false, "checked"]'
+  p_close
+  if [ -z "$(state_get T-P2b.pr)" ]; then
+    # The run of the next merge takes longer than the check waits.
+    if [ -z "$(state_get T-P2.late)" ]; then
+      p_from "$base"
+      model slow_push 60
+      g commit -q -am "The next merge, whose run takes minutes (T-P2)"
+      g push -q origin "HEAD:refs/heads/$base"
+      state_set T-P2.late "$(g rev-parse HEAD)"
+    fi
+    p_from "$base"
+    p_note "Another change that breaks nothing (T-P2)."
+  fi
+  p_open T-P2b "$base" "a change right after a merge whose run takes minutes"
+  p_answer T-P2b
+  late=$(p_run tallylock.yml "$(state_get T-P2.late)" push)
+  if [ "$(gh run view "$RUN" -R "$REPO" --json attempt --jq .attempt)" = 1 ]; then
+    expect "the second check passed" eq "$(job_field "$RUN" check conclusion)" success
+    expect "it waited 3 minutes and went on" has "$(job_log "$RUN" check)" "It is not there yet, so this check goes on without it."
+    expect "so it was compared with the run before" eq "$(p_baseline_run)" "$merged"
+    expect "the first line says so" says "no clear change, so this check is green, but it was compared with an older run of \`$base\`"
+    log="[The check of \`$base\` at $(state_get T-P2.late | cut -c1-8)]($server/$REPO/actions/runs/$late)"
+    # The comment can be there before that run has ended, or after it.
+    if grep -qF -- "$log had not ended" <<<"$BODY"; then
+      expect "the comment says what to do" has "$BODY" "$log had not ended when this comment was written. When it has ended with results, run this check again to be compared with it."
+    else
+      expect "the comment says what to do" has "$BODY" "$log ended after this check had looked for its baseline. Run this check again to be compared with it."
+    fi
+    wait_run "$late"
+    gh run rerun "$RUN" -R "$REPO"
+    sleep 15
+    wait_run "$RUN" 2
+    p_comment
+  fi
+  expect "run again, the check was compared with that run" eq "$(p_baseline_run)" "$late"
+  expect "and the first line is only the answer" says "no clear change, so this check is green"
   p_close
 }
 
@@ -997,6 +1055,7 @@ tp3() { # worse
     state_set T-P3.comment "$COMMENT"
     expect "the comment says worse" says "worse, so this check is red"
     expect "it names a broken case" has "$BODY" "- \`case-01\`"
+    expect "it was compared with what T-P1's run recorded" eq "$(p_baseline_run)" "$(state_get T-P1.run)"
   fi
 }
 
@@ -1111,8 +1170,9 @@ tp8() { # plain scores: worse, then no clear change
   p_comment "$PGATE-plain"
   expect "the next commit passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "still one comment" eq "$COUNT" 1
-  expect "it says no clear change, and what the first run of this branch is worth" says \
-    "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-plain" | cut -c1-8), with no older one to compare it with" -plain
+  expect "it says no clear change" says \
+    "no clear change, so this check is green" -plain
+  expect "and in the fold" has "$BODY" "There was no older one to compare it with."
   p_close
 }
 
@@ -1370,7 +1430,7 @@ tp14() { # no baseline is left, then a new one, and then a newer run whose artif
   fi
   expect "with a new baseline the same check passes" eq "$(job_field "$RUN" check conclusion)" success
   expect "the comment says no clear change, and what the new baseline is worth" says \
-    "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-gone" | cut -c1-8), started by hand, with no older one to compare it with"
+    "no clear change, so this check is green, but it was compared with a run of \`$PBASE-gone\` that was started by hand"
   expect "it was compared with the new run" eq "$(p_baseline_run)" "$(state_get T-P14.refresh)"
   expect "the red answer stays as a line" has "$BODY" "- run $RUN, attempt 1: **failed**"
   p_close
@@ -1394,7 +1454,8 @@ tp14() { # no baseline is left, then a new one, and then a newer run whose artif
   p_answer T-P14b
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "it was compared with the run before" eq "$(p_baseline_run)" "$(state_get T-P14.refresh)"
-  expect "the first line says how old that one is" says "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-gone" | cut -c1-8), started by hand, with no older one to compare it with, 1 commit older than the base"
+  expect "the first line says so" says "no clear change, so this check is green, but it was compared with an older run of \`$PBASE-gone\` that was started by hand"
+  expect "and the fold says how old that one is" has "$BODY" "started by hand, 1 commit older than the base."
   expect "the comment links to the run that has none" has "$BODY" "[The run of \`$PBASE-gone\` at $(state_get T-P14.newer | cut -c1-8)]($server/$REPO/actions/runs/$id), a newer commit, has finished, but GitHub holds no receipt file of it."
   p_close
 }
@@ -1478,7 +1539,7 @@ tp16() { # the run of the base branch is run again
   expect "the check passed" eq "$(job_field "$RUN" check conclusion)" success
   expect "the comment says which attempt it used and who started it" has "$BODY" "The baseline is from $words."
   [[ "$words" == *" started by a push" ]] || expect "and so does the first line" says \
-    "no clear change, so this check is green, but against the baseline at $(state_get "branches.$PBASE-twice" | cut -c1-8), started by hand, with no older one to compare it with"
+    "no clear change, so this check is green, but it was compared with a run of \`$PBASE-twice\` that was started by hand"
   p_close
 }
 tp17() { # the newest run of the base branch is run again with a weak draw
@@ -1515,7 +1576,7 @@ tp17() { # the newest run of the base branch is run again with a weak draw
   expect "the check failed" eq "$(job_field "$RUN" check conclusion)" failure
   if [ "$(jget "$list" 'len(d)')" = 1 ]; then
     expect "it was compared with the older push" eq "$(p_baseline_run)" "$first"
-    expect "the comment says worse" says "worse, so this check is red, with a baseline 1 commit older than the base"
+    expect "the comment says worse" says "worse, so this check is red, and it was compared with an older run of \`$PBASE-again\`"
     expect "it says which run was passed over" has "$BODY" \
       "A newer baseline was passed over: attempt 2 of run $second, at $(state_get T-P17.second | cut -c1-8). It was started by hand and had itself got worse."
   else
@@ -1541,8 +1602,7 @@ tp18() { # two cases are added, then one is removed
   p_open T-P18 "$base" "two more cases"
   p_answer T-P18
   expect "with new cases the check passed" eq "$(job_field "$RUN" check conclusion)" success
-  # The first run of a branch that was made from another one has nothing older to compare with.
-  expect "the comment says so" says "no clear change, so this check is green, but this pull request changes the check itself, and it was compared with the baseline at $(state_get "branches.$base" | cut -c1-8), with no older one to compare it with"
+  expect "the comment says that the check itself changed" says "no clear change, so this check is green, but this pull request changes the check itself"
   expect "the old cases were compared with the run of the old lock" eq "$(p_baseline_run)" "$first"
   expect "and the new ones are counted" has "$BODY" "2 cases are new in the candidate's lock and passed 10 of 10 times."
   expect "the changed file of check-files is named" has "$BODY" "This pull request changes $(p_change evals/names.json), which can be a part of the test."
@@ -1643,38 +1703,42 @@ tp19() { # a merge queue with the required check
   p_close
 }
 
-tp20() { # an eval that gives no results: in a pull request, and on the base branch
+tp20() { # an eval that gives no results on the base branch: a harmless change, two repairs, and the way back
   local base="$PBASE-dead" server="${GITHUB_SERVER_URL:-https://github.com}" none='[]' all='[1, 2, 3, 4, 5]' dead good
   local wrong="the results file \`results.jsonl\` was missing, was older than the run, or could not be read." report
   local rules="tallylock required check $PBASE-dead"
   p_no_rules "$rules"
   # shellcheck disable=SC2064 # the name of now
   trap "p_no_rules '$rules'" EXIT
-  p_from "$PBASE"
-  model die "$all"
-  p_option 'on-no-baseline: pass' 'max-failed-runs: 5' 'on-lock-change: accept' 'on-tolerance-widen: accept' \
-    'allow-unknown: pass_rate,cost,interventions'
-  g commit -q -am "An eval that gives no results, and every option that lets more through (T-P20)"
-  p_open T-P20 "$PBASE" "no results from any run"
-  p_answer T-P20
-  expect "without results the check failed, whatever the options say" eq "$(job_field "$RUN" check conclusion)" failure
-  expect "the first line says so" says "no results from any of the 5 runs, so this check is red"
-  expect "the comment says what was wrong" has "$BODY" "In 5 of 5 runs, $wrong"
-  expect "it links to the log of the check job" has "$BODY" "Next: open [the log of this check]($server/$REPO/actions/runs/$RUN/job/$(job_field "$RUN" check databaseId)). It says for each run what was wrong."
-  expect "and that log has the words of the eval" has "$(job_log "$RUN" check)" "The eval got no answer, so it stops before it writes a result."
-  expect "it lists the options" has "$BODY" "\`max-failed-runs: 5\`"
-  p_close
-  # The same on the base branch, which has no other run.
   if [ -z "$(state_get "branches.$base")" ]; then
     p_from "$PBASE"
     model die "$all"
-    g commit -q -am "A base branch whose eval gives no results (T-P20)"
+    p_option 'max-failed-runs: 5' 'on-lock-change: accept' 'on-tolerance-widen: accept' \
+      'allow-unknown: pass_rate,cost,interventions'
+    g commit -q -am "A base branch whose eval gives no results, and options that let more through (T-P20)"
   fi
   p_branch "$base"
   dead=$RUN
   report="$(artifact "$RUN" "tallylock-$PGATE")/tallylock-$PGATE-gate.json"
   expect "the run of the base branch failed" eq "$(conclusion "$RUN")" failure
   expect "for that reason, and its files are there all the same" eq "$(jget "$report" '[d["verdict"], [item["code"] for item in d["reasons"] if item["severity"] == "block"]]')" '["blocked", ["no_results"]]'
+  # A change that has nothing to do with it.
+  p_from "$base"
+  p_note "A change that breaks nothing, while the base branch gives no results (T-P20)."
+  p_open T-P20 "$base" "a harmless change on a base branch without results"
+  p_answer T-P20
+  if [ -z "$(state_get T-P20.second)" ]; then
+    expect "without results the check failed, whatever the options say" eq "$(job_field "$RUN" check conclusion)" failure
+    expect "the first line says so" says "no results from any of the 5 runs, so this check is red"
+    expect "the comment says what was wrong" has "$BODY" "In 5 of 5 runs, $wrong"
+    expect "it says that the base branch has the same trouble, and what helps" has "$BODY" "[The check of \`$base\` at $(state_get "branches.$base" | cut -c1-8)]($server/$REPO/actions/runs/$dead) gave no results either, so the cause may not be in this pull request. If \`$base\` is broken, it has to be repaired first. Then bring your branch up to date (merge \`$base\` into it). Running this check again would only test the old \`$base\` again."
+    expect "it links to the log of the check job" has "$BODY" "Next: open [the log of this check]($server/$REPO/actions/runs/$RUN/job/$(job_field "$RUN" check databaseId)). It says for each run what was wrong."
+    report=$(job_log "$RUN" check)
+    expect "that log ends with the reason" has "$report" "TallyLock release check: blocked, no results from any of the 5 candidate runs."
+    expect "and with the last words of the first run" has "$report" "Run 1 of 5 gave no results. The last lines of its error output:"
+    expect "of the eval itself" has "$report" "    The eval got no answer, so it stops before it writes a result."
+    expect "the comment lists the options" has "$BODY" "\`max-failed-runs: 5\`"
+  fi
   p_rules "$rules" "$base" \
     '[{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"},
       {"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]'
@@ -1701,6 +1765,18 @@ tp20() { # an eval that gives no results: in a pull request, and on the base bra
   wait_run "$RUN"
   good=$RUN
   expect "and the push recorded a baseline" eq "$(conclusion "$RUN")" success
+  # The harmless change, brought up to date as its comment says.
+  if [ -z "$(state_get T-P20.second)" ]; then
+    p_from "$PBASE-t-p20"
+    g fetch -q origin "refs/heads/$base"
+    g merge -q --no-edit -m "Bring the branch up to date (T-P20)" FETCH_HEAD
+  fi
+  PR=$(state_get T-P20.pr)
+  p_more T-P20 second
+  expect "brought up to date, the harmless change passed" eq "$(job_field "$RUN" check conclusion)" success
+  expect "and its comment says only that" says "no clear change, so this check is green"
+  expect "it was compared with the run of the repair" eq "$(p_baseline_run)" "$good"
+  p_close
   # The next commit of the base branch has no results again. This time an older baseline is there.
   if [ -z "$(state_get T-P20.again)" ]; then
     p_from "$base"
@@ -1718,7 +1794,7 @@ tp20() { # an eval that gives no results: in a pull request, and on the base bra
   p_open T-P20c "$base" "the second repair of the eval"
   p_answer T-P20c
   expect "now the check of the repair passed" eq "$(job_field "$RUN" check conclusion)" success
-  expect "the first line says which baseline it had" says "no clear change, so this check is green, but against the baseline at $(state_get T-P20b.merged | cut -c1-8), with no older one to compare it with, 1 commit older than the base"
+  expect "the first line says which baseline it had" says "no clear change, so this check is green, but it was compared with an older run of \`$base\`"
   expect "it was compared with the run before the one without results" eq "$(p_baseline_run)" "$good"
   expect "and the comment says why" has "$BODY" "No run gave results in [the check of \`$base\` at $(state_get T-P20.again | cut -c1-8)]($server/$REPO/actions/runs/$dead), so the baseline is an older one, from 1 commit before it."
   p_close
@@ -1802,6 +1878,47 @@ tp22() { # a line that accepts one lock
   p_close
 }
 
+tp23() { # a second workflow file with the same name, whose lock is not there
+  local flow="$WORK/repo/.github/workflows" lock=evals/prices-lock.json own copy one two said block
+  if [ -z "$(state_get T-P23.pr)" ]; then
+    p_from "$PBASE"
+    sed -e 's/^name: .*/name: Prices/; s#lock: evals/lock.json#lock: evals/prices-lock.json#' "$flow/tallylock.yml" > "$flow/prices.yml"
+    g add -A
+    g commit -q -m "A second check, copied from the first, with its name and a lock that nobody wrote (T-P23)"
+  fi
+  p_open T-P23 "$PBASE" "a second check with the same name"
+  p_answer T-P23
+  own=$RUN
+  copy=$(p_run prices.yml "$HEAD_SHA" pull_request)
+  wait_run "$copy"
+  expect "the first check passed, and the copy failed" eq "$(job_field "$own" check conclusion) $(job_field "$copy" check conclusion)" "success failure"
+  p_comment "$PGATE" prices.yml
+  two=$BODY
+  p_comment "$PGATE" tallylock.yml
+  one=$BODY
+  p_comment
+  expect "each workflow file has a comment of its own" eq "$COUNT" 2
+  said="Two workflow files use the name \`$PGATE\` for a TallyLock check: \`prices.yml\` and \`tallylock.yml\`. Give each a name of its own: the input \`name\`, in the step of the check and in the step of its comment."
+  expect "the later one says that the names are the same" has "$one$two" "$said"
+  BODY=$one
+  expect "the first check is green" says "no clear change, so this check is green"
+  expect "it names the other workflow file, and why to look at it" has "$BODY" "This pull request also changes $(p_change .github/workflows/prices.yml), which this check's workflow file does not name. A workflow can write comments and delete artifacts, so look at that change too."
+  BODY=$two
+  expect "the copy has no answer" says "no answer, and this check is red, and this pull request changes the check itself"
+  expect "it says why, and what to do" has "$BODY" "The check stopped before it ran your eval. There is no file \`$lock\` at the tested commit. If the lock has another name, correct \`lock:\` in the workflow file. If there is none yet, run your eval once, write a lock with these commands, and commit it in this pull request:"
+  expect "with the version that it ran" has "$BODY" "pipx install --force 'tallylock==$(tp --version | grep -o '[0-9][0-9.]*[0-9]' | head -1)'"
+  block=$(grep -m1 '^tallylock lock new ' <<<"$BODY") || block=""
+  expect "and the command for this lock" eq "$block" "tallylock lock new --profile 'cases-jsonl-v1' --cases-from 'results.jsonl' --name '$PGATE' --out '$lock'"
+  p_from "$PBASE-t-p23"
+  expect "which writes it" p_block "$block" "$lock"
+  p_close
+  state_set T-P23.run "$copy"
+}
+p_block() { # COMMAND FILE: run the eval once and then that command, as a person does, and look for the file
+  (cd "$WORK/repo" && PATH="$WORK/tp-venv/bin:$PATH" && python3 evals/run_eval.py && sh -ec "$1" && test -s "$2" &&
+    rm results.jsonl "$2") >/dev/null
+}
+
 run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run URL
   local tcase=$1 fn=$2 id url
   if [ "$(state_get "$tcase.result")" = PASS ] && [ "${FORCE:-0}" != 1 ]; then
@@ -1825,10 +1942,11 @@ run_case() { # T-N FUNCTION: run one case and record PASS or FAIL with its run U
 CASES=(T-6:t6 T-7:t7 T-8:t8 T-9:t9 T-10:t10 T-11:t11 T-12:t12 T-13:t13 T-14:t14 T-15:t15)
 TL_CASES=(T-L1:tl1 T-L2:tl2 T-L3:tl3 T-L4:tl4 T-L5:tl5 T-L7:tl7)
 P_CASES=(T-P1:tp1 T-P2:tp2 T-P3:tp3 T-P4:tp4 T-P5:tp5 T-P6:tp6 T-P7:tp7 T-P8:tp8 T-P9:tp9 T-P10:tp10 T-P11:tp11 T-P12:tp12
-  T-P13:tp13 T-P14:tp14 T-P15:tp15 T-P16:tp16 T-P17:tp17 T-P18:tp18 T-P19:tp19 T-P20:tp20 T-P21:tp21 T-P22:tp22)
+  T-P13:tp13 T-P14:tp14 T-P15:tp15 T-P16:tp16 T-P17:tp17 T-P18:tp18 T-P19:tp19 T-P20:tp20 T-P21:tp21 T-P22:tp22
+  T-P23:tp23)
 wanted=${1:-all}
 # all: T-6 to T-15. signed: T-L1 to T-L7 (no T-L6), in a series of their own (SERIES=N, see the header).
-# pulls: T-P1 to T-P22, in a series of their own too.
+# pulls: T-P1 to T-P23, in a series of their own too.
 if [ "$wanted" = signed ] || [[ "$wanted" == T-L* ]]; then group=("${TL_CASES[@]}");
 elif [ "$wanted" = pulls ] || [[ "$wanted" == T-P* ]]; then group=("${P_CASES[@]}")
 else group=("${CASES[@]}"); fi
@@ -1836,7 +1954,7 @@ selected=()
 for item in "${group[@]}"; do
   if [[ " all signed pulls " == *" $wanted "* ]] || [ "$wanted" = "${item%%:*}" ]; then selected+=("$item"); fi
 done
-[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P22"
+[ "${#selected[@]}" -gt 0 ] || die "unknown case $wanted: use all, T-6 to T-15, signed, T-L1 to T-L5, T-L7, pulls, or T-P1 to T-P23"
 # Each case runs in a subshell, so a case that stops on an error is recorded as FAIL and the rest still run.
 # (errexit is switched on inside the subshell explicitly: in an if or || context bash would ignore it.)
 for item in "${selected[@]}"; do

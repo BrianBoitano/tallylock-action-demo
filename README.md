@@ -44,12 +44,12 @@ The workflows name the gates and the ledger store branch literally. Repository v
 
 ### Pull requests
 
-`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P22 of tallylock-action v2 (v2.1.5 or later), and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Some cases touch something else for a while and put it back: T-P10 pushes to the store branch, T-P15 puts a workflow on `main`, because GitHub runs a schedule only there, and T-P13, T-P19 and T-P20 make a ruleset for one branch of the series. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
+`SERIES=N bash scenario/run.sh pulls` runs the pull request cases T-P1 to T-P23 of tallylock-action v2 (v2.1.6 or later), and `SERIES=N bash scenario/run.sh T-P3` runs one of them. Each needs T-P1 first. T-P1 makes a branch `pulls-sN` with the pull request workflow of the action's README (`scenario/pulls/tallylock.yml`), an eval of 40 cases, ten of them with hostile names, and their lock. Every case then opens a pull request against that branch. Some cases touch something else for a while and put it back: T-P10 pushes to the store branch, T-P15 puts a workflow on `main`, because GitHub runs a schedule only there, and T-P13, T-P19 and T-P20 make a ruleset for one branch of the series. T-P15 can wait up to 90 minutes for GitHub to start its first scheduled run.
 
 | Case | What it shows |
 |---|---|
 | T-P1 | A push to the base branch records a baseline |
-| T-P2 | No clear change, and the changed eval is named |
+| T-P2 | No clear change right after a merge: the check waits for the run of that merge, and its comment names the same run. After a merge whose run takes minutes, it is compared with the run before, says so, and is compared with the new one when it runs again |
 | T-P3 | Worse, with the broken cases named |
 | T-P4 | The next commit updates the same comment and counts the red answer (goes on with T-P3) |
 | T-P5 | A re-run after red passes, and the red answer stays as a line |
@@ -67,9 +67,10 @@ The workflows name the gates and the ledger store branch literally. Repository v
 | T-P17 | The newest run of the base branch is run again and comes out weak, then a pull request breaks the same cases: it is compared with the run before |
 | T-P18 | Two cases are added with a new lock, and a case is taken out. The changed file of `check-files` is named |
 | T-P19 | A merge queue with the required check: one pull request goes through it, and one that breaks cases only there is not merged |
-| T-P20 | An eval that gives no results: red with every option, red on the base branch and passed over there, and a repair that can be merged |
+| T-P20 | An eval that gives no results on the base branch: red there and passed over, whatever the options say. The comment on a harmless change says where the cause may be, a repair can be merged, and then the change, brought up to date, is green |
 | T-P21 | A partial outage: 2 of 5 runs without results, the line that lets them pass, then 3 of 5 |
 | T-P22 | The line from the comment that accepts one lock: it accepts that one, and not the next |
+| T-P23 | A second workflow file with the name of the first and a lock that is not there: two comments, which say so, and the commands that write the lock |
 
 ## License
 
