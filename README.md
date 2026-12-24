@@ -75,3 +75,5 @@ The workflows name the gates and the ledger store branch literally. Repository v
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+A line from a fork pull request (T-L7, sign: true on main).
